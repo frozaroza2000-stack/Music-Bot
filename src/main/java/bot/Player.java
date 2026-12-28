@@ -16,7 +16,8 @@ final class Player implements AudioSendHandler {
     private static final class Stream {
         final Process process;
         final BlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(100);
-        volatile boolean done, closed;
+        volatile boolean done, closed, produced;
+        double from;
 
         Stream(Process process) { this.process = process; }
 
@@ -37,7 +38,9 @@ final class Player implements AudioSendHandler {
     private Track current;
     private volatile Stream stream;
     private volatile double position; // seconds into the original audio
-    volatile boolean paused, loop;
+    volatile boolean paused, loop, queueLoop;
+    private volatile int playId;
+    private final Set<Long> votes = new HashSet<>();
     volatile int volume = 100;
     volatile double speed = 1.0, pitch = 1.0;
     private byte[] next;
@@ -47,6 +50,21 @@ final class Player implements AudioSendHandler {
     synchronized Track current() { return current; }
     synchronized List<Track> upcoming() { return List.copyOf(queue); }
     double position() { return position; }
+    int playId() { return playId; }
+
+    /** Records a vote and returns how many current listeners voted, or -1 if that audio is gone. */
+    synchronized int vote(int id, long user, Set<Long> listeners) {
+        if (id != playId || current == null) return -1;
+        votes.add(user);
+        return (int) votes.stream().filter(listeners::contains).count();
+    }
+
+    /** A passed vote removes the audio from both loops. */
+    synchronized boolean voteSkip(int id) {
+        if (id != playId || current == null) return false;
+        advance(false);
+        return true;
+    }
 
     /** Returns 0 if it starts now, the queue position if queued, or -1 if the queue is full. */
     synchronized int add(Track t) {
@@ -62,6 +80,8 @@ final class Player implements AudioSendHandler {
 
     private void start(Track t) {
         current = t;
+        playId++;
+        votes.clear();
         position = 0;
         paused = false;
         t.file.whenComplete((path, error) -> {
@@ -72,17 +92,22 @@ final class Player implements AudioSendHandler {
                 } else {
                     Throwable cause = error.getCause() != null ? error.getCause() : error;
                     notify.accept("Couldn't download **" + t.title + "**: " + cause.getMessage());
-                    advance();
+                    advance(false);
                 }
             }
         });
     }
 
-    synchronized void advance() {
+    /** Moves on. With keep and queue loop on, the finished audio goes to the back of the queue. */
+    synchronized void advance(boolean keep) {
         closeStream();
         loop = false;
-        if (current != null) current.discard();
+        Track old = current;
         current = null;
+        if (old != null) {
+            if (keep && queueLoop) queue.add(old);
+            else old.discard();
+        }
         Track t = queue.poll();
         if (t != null) start(t);
     }
@@ -90,7 +115,8 @@ final class Player implements AudioSendHandler {
     synchronized void stop() {
         queue.forEach(Track::discard);
         queue.clear();
-        advance();
+        queueLoop = false;
+        advance(false);
         paused = false;
     }
 
@@ -115,11 +141,12 @@ final class Player implements AudioSendHandler {
                     "-f", "s16be", "-ar", "48000", "-ac", "2", "pipe:1")
                     .redirectError(ProcessBuilder.Redirect.INHERIT).start());
             position = from;
+            s.from = from;
             stream = s;
             Thread.ofVirtual().start(() -> pump(s));
         } catch (IOException e) {
             notify.accept("ffmpeg failed to start: " + e.getMessage());
-            advance();
+            advance(false);
         }
     }
 
@@ -129,6 +156,7 @@ final class Player implements AudioSendHandler {
                 byte[] frame = in.readNBytes(FRAME_BYTES);
                 if (frame.length == 0) break;
                 if (frame.length < FRAME_BYTES) frame = Arrays.copyOf(frame, FRAME_BYTES);
+                s.produced = true;
                 while (!s.closed && !s.frames.offer(frame, 100, TimeUnit.MILLISECONDS)) { }
             }
         } catch (IOException | InterruptedException ignored) {
@@ -144,8 +172,9 @@ final class Player implements AudioSendHandler {
 
     private synchronized void finished(Stream s) {
         if (s != stream) return;
-        if (loop) open(current.file.join(), 0);
-        else advance();
+        boolean broken = !s.produced && s.from == 0; // never loop a file that plays nothing
+        if (loop && !broken) open(current.file.join(), 0);
+        else advance(!broken);
     }
 
     @Override

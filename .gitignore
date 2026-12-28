@@ -1,15 +1,8 @@
-# secrets and local settings
-.env
-.env.tmp
-whitelist.txt
-
-# downloaded and built files
-.venv/
-downloads/
 target/
-tools/
-
-# caches, logs and editor files
+downloads/
+.env
+whitelist.txt
+.venv/
 __pycache__/
 *.pyc
 *.class
@@ -18,3 +11,5 @@ __pycache__/
 .vscode/
 *.iml
 .DS_Store
+tools/
+set-token.bat

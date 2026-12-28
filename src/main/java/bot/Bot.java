@@ -15,14 +15,91 @@ import net.dv8tion.jda.api.interactions.commands.build.*;
 
 import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
 
 final class Bot extends ListenerAdapter {
     private final Permissions permissions;
     private final Map<Long, Player> players = new ConcurrentHashMap<>();
     private final Map<Long, Long> textChannels = new ConcurrentHashMap<>();
 
+    private static final long IDLE_LIMIT = TimeUnit.MINUTES.toNanos(25);
+    private final Map<Long, Long> lastActive = new ConcurrentHashMap<>();
+    private final Map<Long, Panel> panels = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor();
+
+    /** The newest /controls message in a server, edited as playback changes. */
+    private static final class Panel {
+        final long channelId, messageId;
+        MessageEmbed shown;
+
+        Panel(long channelId, long messageId) {
+            this.channelId = channelId;
+            this.messageId = messageId;
+        }
+    }
+
     Bot(Permissions permissions) { this.permissions = permissions; }
+
+    @Override
+    public void onReady(net.dv8tion.jda.api.events.session.ReadyEvent event) {
+        ticker.scheduleWithFixedDelay(() -> {
+            for (var entry : players.entrySet()) {
+                try {
+                    Guild guild = event.getJDA().getGuildById(entry.getKey());
+                    if (guild != null) tick(guild, entry.getValue());
+                } catch (Exception e) {
+                    e.printStackTrace(); // an uncaught error would stop the timer for good
+                }
+            }
+        }, 5, 5, TimeUnit.SECONDS);
+    }
+
+    private void tick(Guild guild, Player p) {
+        long id = guild.getIdLong();
+        var connected = guild.getAudioManager().getConnectedChannel();
+        refresh(guild, p);
+        if (connected == null) {
+            lastActive.remove(id);
+            panels.remove(id);
+            return;
+        }
+        long now = System.nanoTime();
+        lastActive.putIfAbsent(id, now);
+        if (p.current() != null && !p.paused && !listeners(guild).isEmpty()) {
+            lastActive.put(id, now);
+        } else if (now - lastActive.get(id) >= IDLE_LIMIT) {
+            p.stop();
+            guild.getAudioManager().closeAudioConnection();
+            lastActive.remove(id);
+            refresh(guild, p);
+            panels.remove(id);
+            var channel = guild.getChannelById(net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel.class,
+                    textChannels.getOrDefault(id, 0L));
+            if (channel != null) channel.sendMessage("Left the voice channel after 25 minutes of being idle.").queue();
+        }
+    }
+
+    private void refresh(Guild guild, Player p) {
+        Panel panel = panels.get(guild.getIdLong());
+        if (panel == null) return;
+        MessageEmbed embed = panel(p);
+        if (embed.equals(panel.shown)) return;
+        var channel = guild.getChannelById(net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel.class,
+                panel.channelId);
+        if (channel == null) return;
+        panel.shown = embed;
+        channel.editMessageEmbedsById(panel.messageId, embed)
+                .queue(null, error -> panels.remove(guild.getIdLong(), panel)); // e.g. message deleted
+    }
+
+    private static Set<Long> listeners(Guild guild) {
+        var channel = guild.getAudioManager().getConnectedChannel();
+        Set<Long> ids = new HashSet<>();
+        if (channel != null) {
+            for (Member m : channel.getMembers()) if (!m.getUser().isBot()) ids.add(m.getIdLong());
+        }
+        return ids;
+    }
 
     static List<SlashCommandData> commands() {
         var list = List.of(
@@ -33,6 +110,8 @@ final class Bot extends ListenerAdapter {
                 Commands.slash("controls", "Now playing and playback buttons"),
                 Commands.slash("queuelist", "Show current and upcoming audio"),
                 Commands.slash("leavevc", "Leave voice and clear the queue"),
+                Commands.slash("queueloop", "Turn looping of the whole queue on or off"),
+                Commands.slash("skiploop", "Vote to skip the looped audio"),
                 Commands.slash("volume", "Set volume")
                         .addOptions(new OptionData(OptionType.INTEGER, "percent", "0 to 200", true)
                                 .setRequiredRange(0, 200)),
@@ -73,7 +152,7 @@ final class Bot extends ListenerAdapter {
             event.reply("Only the owner can use this.").setEphemeral(true).queue();
             return;
         }
-        if (Set.of("volume", "pitch", "speed", "leavevc").contains(name) && !permissions.isTrusted(user)) {
+        if (Set.of("volume", "pitch", "speed", "leavevc", "queueloop").contains(name) && !permissions.isTrusted(user)) {
             event.reply("Only the owner or whitelisted users can use this.").setEphemeral(true).queue();
             return;
         }
@@ -84,7 +163,12 @@ final class Bot extends ListenerAdapter {
             case "controls" -> {
                 Player p = player(guild);
                 if (p.current() == null) event.reply("Nothing is playing.").setEphemeral(true).queue();
-                else event.replyEmbeds(panel(p)).addComponents(buttons()).queue();
+                else {
+                    textChannels.put(guild.getIdLong(), event.getChannelIdLong());
+                    event.replyEmbeds(panel(p)).addComponents(buttons())
+                            .queue(hook -> hook.retrieveOriginal().queue(m -> panels.put(guild.getIdLong(),
+                                    new Panel(m.getChannelIdLong(), m.getIdLong()))));
+                }
             }
             case "queuelist" -> event.replyEmbeds(queueList(player(guild))).queue();
             case "leavevc" -> {
@@ -106,6 +190,25 @@ final class Bot extends ListenerAdapter {
                 event.getHook().sendMessage(name + " set to " + value + "x").queue();
             }
             case "whitelist" -> whitelist(event);
+            case "queueloop" -> {
+                Player p = player(guild);
+                if (p.current() == null) {
+                    event.reply("Nothing is playing.").setEphemeral(true).queue();
+                } else {
+                    p.queueLoop = !p.queueLoop;
+                    event.reply("Queue loop " + (p.queueLoop ? "on. Add more with /play." : "off.")).queue();
+                }
+            }
+            case "skiploop" -> {
+                Player p = player(guild);
+                Track t = p.current();
+                if (t == null || !(p.loop || p.queueLoop)) {
+                    event.reply("Nothing is looping.").setEphemeral(true).queue();
+                } else {
+                    event.reply("Skip the looped audio **" + t.title + "**? At least half of the listeners must vote.")
+                            .addComponents(ActionRow.of(Button.primary("v:" + p.playId(), "Vote to skip"))).queue();
+                }
+            }
             default -> { }
         }
     }
@@ -208,11 +311,16 @@ final class Bot extends ListenerAdapter {
         var embed = new EmbedBuilder()
                 .setTitle(cut(t.title, 200), t.url.isEmpty() ? null : t.url)
                 .setDescription("Requested by <@" + t.requesterId + ">")
-                .addField("Position", Track.time(p.position()) + " / " + Track.time(t.duration), true)
-                .addField("State", (p.paused ? "Paused" : "Playing") + (p.loop ? " · looping" : ""), true)
+                .addField("Position", bar(p.position(), t.duration) + "\n" + Track.time(p.position()) + " / " + Track.time(t.duration), false)
+                .addField("State", (p.paused ? "Paused" : "Playing") + (p.loop ? " · looping" : "") + (p.queueLoop ? " · queue loop" : ""), true)
                 .addField("Sound", "vol " + p.volume + "% · speed " + p.speed + "x · pitch " + p.pitch + "x", false);
         if (!t.thumbnail.isEmpty()) embed.setThumbnail(t.thumbnail);
         return embed.build();
+    }
+
+    private static String bar(double position, int duration) {
+        int dot = duration <= 0 ? 0 : (int) Math.min(14, position * 15 / duration);
+        return "▬".repeat(dot) + "🔘" + "▬".repeat(14 - dot);
     }
 
     private static MessageEmbed queueList(Player p) {
@@ -234,7 +342,12 @@ final class Bot extends ListenerAdapter {
     @Override
     public void onButtonInteraction(ButtonInteractionEvent event) {
         String id = event.getComponentId();
-        if (!id.startsWith("c:") || event.getGuild() == null) return;
+        if (event.getGuild() == null) return;
+        if (id.startsWith("v:")) {
+            vote(event, Integer.parseInt(id.substring(2)));
+            return;
+        }
+        if (!id.startsWith("c:")) return;
         Player p = player(event.getGuild());
         Track t = p.current();
         if (t == null) {
@@ -250,16 +363,38 @@ final class Bot extends ListenerAdapter {
         switch (id.substring(2)) {
             case "toggle" -> p.paused = !p.paused;
             case "stop" -> p.stop();
-            case "skip" -> p.advance();
+            case "skip" -> p.advance(true);
             case "back" -> p.seek(p.position() - 10);
             case "forward" -> {
-                if (p.position() + 10 >= t.duration) p.seek(t.duration);
+                if (p.position() + 10 >= t.duration) p.advance(true);
                 else p.seek(p.position() + 10);
             }
             case "loop" -> p.loop = !p.loop;
             default -> { }
         }
         event.getHook().editOriginalEmbeds(panel(p)).queue();
+    }
+
+    private void vote(ButtonInteractionEvent event, int playId) {
+        Guild guild = event.getGuild();
+        Player p = player(guild);
+        Set<Long> listeners = listeners(guild);
+        long user = event.getUser().getIdLong();
+        if (!listeners.contains(user)) {
+            event.reply("Join my voice channel to vote.").setEphemeral(true).queue();
+            return;
+        }
+        int votes = p.vote(playId, user, listeners);
+        int needed = (listeners.size() + 1) / 2;
+        if (votes < 0) {
+            event.editMessage("This vote has ended.").setComponents(List.of()).queue();
+        } else if (votes >= needed) {
+            boolean skipped = p.voteSkip(playId);
+            event.editMessage(skipped ? "Vote passed. Skipped." : "This vote has ended.")
+                    .setComponents(List.of()).queue();
+        } else {
+            event.reply("Vote counted: " + votes + "/" + needed).queue();
+        }
     }
 
     /** Cleans up if the bot is disconnected by someone else. */
