@@ -12,6 +12,5 @@ __pycache__/
 *.iml
 .DS_Store
 tools/
-set-token.bat
 .env.tmp
 *.lnk
