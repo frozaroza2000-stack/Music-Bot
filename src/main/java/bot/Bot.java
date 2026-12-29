@@ -106,7 +106,6 @@ final class Bot extends ListenerAdapter {
                 Commands.slash("play", "Play a file, link or YouTube search")
                         .addOption(OptionType.STRING, "query", "YouTube/TikTok/Spotify link or search words")
                         .addOption(OptionType.ATTACHMENT, "file", "mp3, mp4 or wav"),
-                Commands.slash("ping", "Check latency"),
                 Commands.slash("controls", "Now playing and playback buttons"),
                 Commands.slash("queuelist", "Show current and upcoming audio"),
                 Commands.slash("leavevc", "Leave voice and clear the queue"),
@@ -158,7 +157,6 @@ final class Bot extends ListenerAdapter {
         }
 
         switch (name) {
-            case "ping" -> event.reply("Pong! Gateway: " + event.getJDA().getGatewayPing() + " ms").queue();
             case "play" -> play(event);
             case "controls" -> {
                 Player p = player(guild);

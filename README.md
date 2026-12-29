@@ -39,6 +39,10 @@ Plain Termux is not supported.
 | `/queuelist` | Current and upcoming audio | everyone |
 | `/skiploop` | Vote to skip looped audio (at least half of listeners) | everyone |
 | `/ping` | Latency | everyone |
+| `/quote`, Apps > Quote | Quote image | everyone, user install |
+| `/translate`, Apps > Translate | Translate text (sent to Google) | everyone, user install |
+| `/minesweeper` | Easy, medium or hard | everyone, user install |
+| `/serverstats` | Server info image | everyone, bot must be in the server |
 | `/volume` `/pitch` `/speed` | Change the sound | whitelist, owner |
 | `/queueloop` | Loop the whole queue | whitelist, owner |
 | `/leavevc` | Leave and clear the queue | whitelist, owner |
@@ -50,6 +54,12 @@ Plain Termux is not supported.
 - `python autorun.py --install` (administrator): starts it at boot, or at sign-in if the account has no password.
 - Stop: `schtasks /end /tn DiscordMusicBot`. Remove: `schtasks /delete /tn DiscordMusicBot`.
 - Log: `autorun.log`. Don't run Start Bot at the same time.
+
+## 👤 User install
+In the Developer Portal open Installation, tick **User Install**, and give it the `applications.commands` scope.
+Music commands still need the bot invited to the server.
+
+`/quote` with a message link needs the Message Content intent (Portal > Bot), then `MESSAGE_CONTENT=true` in `.env`.
 
 ## 📝 Notes
 - Limits: 30:00 and 200 MB per item.

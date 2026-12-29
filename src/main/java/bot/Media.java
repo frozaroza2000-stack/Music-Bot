@@ -26,6 +26,17 @@ final class Media {
         }, DOWNLOADS);
     }
 
+    /** Text goes through a file: quotes in Windows command arguments get mangled. */
+    static String translate(String text, String target) throws IOException {
+        Path file = Files.createTempFile("translate", ".txt");
+        try {
+            Files.writeString(file, text, StandardCharsets.UTF_8);
+            return python("translate", file.toString(), target).getString("text");
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
     static int probeSeconds(Path file) {
         String out = run(60, "ffprobe", "-v", "error", "-protocol_whitelist", "file",
                 "-show_entries", "format=duration", "-of", "csv=p=0", file.toAbsolutePath().toString());

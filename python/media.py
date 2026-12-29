@@ -92,10 +92,18 @@ def download(url, folder):
     return {"path": files[0]["filepath"]}
 
 
+def translate(path, target):
+    from deep_translator import GoogleTranslator
+    with open(path, encoding="utf-8") as f:
+        text = f.read()[:4900]
+    return {"text": GoogleTranslator(source="auto", target=target).translate(text) or text}
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     try:
-        result = info(sys.argv[2]) if sys.argv[1] == "info" else download(sys.argv[2], sys.argv[3])
+        mode, args = sys.argv[1], sys.argv[2:]
+        result = {"info": info, "download": download, "translate": translate}[mode](*args)
         print(json.dumps({"ok": True, **result}))
     except Exception as e:
         print(json.dumps({"ok": False, "error": str(e)[:300]}))
