@@ -1,54 +1,59 @@
-# Discord Music Bot (Java + Python)
+# 🎵 Discord Music Bot
 
-Java (JDA) handles Discord, voice and the queue. Python (yt-dlp) looks up and downloads media. ffmpeg decodes it.
+A voice-channel music bot built with **Java** (Discord, queue, playback) and **Python** (yt-dlp lookups and downloads).
 
-## Requirements
-- JDK 25 (needed by JDAVE, the voice encryption Discord requires)
-- Maven, Python 3.10+, ffmpeg and ffprobe on PATH
-- [Deno](https://deno.com) on PATH (yt-dlp uses it for YouTube)
-- Windows, macOS or glibc Linux. Plain Termux is not supported.
+## ✨ Features
+- Plays mp3, mp4 and wav uploads, YouTube, TikTok and Spotify track links, or a YouTube search
+- Queue of 20 with pre-download, and files are deleted after use
+- Live `/controls` panel: play/pause, stop, skip, ±10s, loop
+- Queue loop and vote-skip for looped audio
+- Leaves after 25 idle minutes
+- Auto-update and auto-start on Windows
 
-## Windows Server
-Run `setup.bat` (as administrator the first time), put your token in `.env`, then run `start.bat`. Missing tools are downloaded into `tools\`.
+## 🚀 Quick start (Windows)
+1. Install Python 3.10+.
+2. Run `scripts\setup.bat` (as administrator the first time). It gets Java 25 and the other tools if missing.
+3. Open the **Set Token** shortcut (or edit `.env`).
+4. Open **Start Bot**.
 
-## Setup (manual)
-1. Create an app at https://discord.com/developers/applications and copy the bot token.
-2. Invite it with scopes `bot` and `applications.commands`, and permissions View Channel, Send Messages, Embed Links, Connect, Speak. No privileged intents needed.
-3. In this folder:
+Setup creates the shortcuts. To remake them, run `scripts\shortcuts.bat`.
 
-       python3 -m venv .venv
-       .venv/bin/pip install -r python/requirements.txt    # Windows: .venv\Scripts\pip
-       cp .env.example .env                                # then add your token
-       # set PYTHON=.venv/bin/python in .env (Windows: .venv\Scripts\python.exe)
-       mvn package
-       java -jar target/musicbot.jar
+Invite the bot with the `bot` and `applications.commands` scopes, plus View Channel, Send Messages, Embed Links, Connect and Speak.
 
-Run it from the project folder.
+## 🐧 macOS / Linux
+Install JDK 25, Maven, ffmpeg, Deno and Python 3.10+, then:
 
-## Commands
-| Command | Who |
-|---|---|
-| /play `query` or `file`, /ping, /controls, /queuelist | everyone |
-| Buttons: play/pause, stop, skip, -10s, +10s, loop | requester, whitelisted, owner |
-| /volume, /pitch, /speed, /leavevc, /queueloop | whitelisted, owner |
-| /skiploop | anyone; voting is for listeners in the channel |
-| /whitelist add, remove, list | owner |
+    python3 -m venv .venv
+    .venv/bin/pip install -r python/requirements.txt
+    cp .env.example .env      # add your token and set PYTHON=.venv/bin/python
+    mvn package
+    java -jar target/musicbot.jar
 
-## Behaviour
-- Limits: 30:00 per item, 20 queued after the current one, 200 MB per file.
-- Queued items are downloaded ahead (two at a time) and deleted after playing, skipping or stopping.
-- Spotify: track links only. The bot reads the title and artist and plays the closest YouTube result.
-- Stop clears the whole queue and turns queue loop off.
-- Queue loop keeps files until you stop or turn it off and they play out. Skip keeps the audio in the loop.
-- /skiploop needs at least half of the listeners and removes the audio from the loop.
-- The bot leaves after 25 minutes with nothing playing, playback paused, or nobody listening.
-- The newest /controls message updates every 5 seconds.
+Plain Termux is not supported.
 
-## Notes
-- If YouTube starts failing, update: `.venv/bin/pip install -U "yt-dlp[default]"`
-- Downloading from YouTube, TikTok or Spotify-matched sources may break their terms. Use content you're allowed to.
+## 💬 Commands
+| Command | What it does | Who |
+|---|---|---|
+| `/play` | Play or queue a link, search or file | everyone |
+| `/controls` | Now playing with buttons | everyone (buttons: requester, whitelist, owner) |
+| `/queuelist` | Current and upcoming audio | everyone |
+| `/skiploop` | Vote to skip looped audio (at least half of listeners) | everyone |
+| `/ping` | Latency | everyone |
+| `/volume` `/pitch` `/speed` | Change the sound | whitelist, owner |
+| `/queueloop` | Loop the whole queue | whitelist, owner |
+| `/leavevc` | Leave and clear the queue | whitelist, owner |
+| `/whitelist` | Add, remove or list trusted users | owner |
+
+## 🔄 Update and auto-start (Windows)
+- `scripts\update.bat` (or the **Update** shortcut): pulls from Git, updates Python packages and portable tools, rebuilds. Stop the bot first. Java is not touched.
+- `python autorun.py`: runs the bot, restarts it after crashes and checks Git every 5 minutes.
+- `python autorun.py --install` (administrator): starts it at boot, or at sign-in if the account has no password.
+- Stop: `schtasks /end /tn DiscordMusicBot`. Remove: `schtasks /delete /tn DiscordMusicBot`.
+- Log: `autorun.log`. Don't run Start Bot at the same time.
+
+## 📝 Notes
+- Limits: 30:00 and 200 MB per item.
+- Spotify links play the closest YouTube match.
+- Skip keeps audio in the queue loop, a passed vote removes it, and Stop clears everything.
+- Only play content you're allowed to. Downloading may break a site's terms.
 - Never commit `.env`.
-
-## Push
-    git init && git add . && git commit -m "Music bot"
-    git branch -M main && git remote add origin <your-repo-url> && git push -u origin main

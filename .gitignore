@@ -13,3 +13,5 @@ __pycache__/
 .DS_Store
 tools/
 set-token.bat
+.env.tmp
+*.lnk
