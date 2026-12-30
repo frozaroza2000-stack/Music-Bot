@@ -54,7 +54,7 @@ def start_bot():
     env = environment()
     java = shutil.which("java", path=env["PATH"])
     if not java or not JAR.exists():
-        log("Java or musicbot.jar is missing. Run scripts\\setup.bat.")
+        log("Java or musicbot.jar is missing. Run Setup in manage.py.")
         return None
     log("Starting bot")
     with LOG.open("a") as out:
@@ -75,7 +75,7 @@ def stop_bot(bot):
 def update():
     log("New commits found, updating")
     with LOG.open("a") as out:
-        code = subprocess.call(["cmd", "/c", "scripts\\update.bat"], cwd=ROOT, env=environment(),
+        code = subprocess.call([sys.executable.replace("pythonw.exe", "python.exe"), "manage.py", "update"], cwd=ROOT, env=environment(),
                                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
     log("Update finished" if code == 0 else f"Update failed (exit {code})")
 
@@ -112,8 +112,10 @@ def install():
     script = """
 $ErrorActionPreference = 'Stop'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-$pw = Read-Host "Windows password for $user (just press Enter if it has none)" -AsSecureString
-$plain = [Net.NetworkCredential]::new('', $pw).Password
+if (Test-Path Env:BOT_PW) { $plain = $env:BOT_PW } elseif ($env:BOT_NOPW) { $plain = '' } else {
+    $pw = Read-Host "Windows password for $user (just press Enter if it has none)" -AsSecureString
+    $plain = [Net.NetworkCredential]::new('', $pw).Password
+}
 $action = New-ScheduledTaskAction -Execute $env:BOT_PY -Argument ('"' + $env:BOT_SCRIPT + '"') -WorkingDirectory $env:BOT_ROOT
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 $task = @{ TaskName = 'DiscordMusicBot'; Action = $action; Settings = $settings; Force = $true }
@@ -128,6 +130,8 @@ Start-ScheduledTask -TaskName 'DiscordMusicBot'
 Write-Host 'Installed and started.'
 """
     env = dict(os.environ, BOT_PY=sys.executable, BOT_SCRIPT=str(Path(__file__).resolve()), BOT_ROOT=str(ROOT))
+    if env.get("BOT_PW") == "":
+        env["BOT_NOPW"] = "1"
     sys.exit(subprocess.call(["powershell", "-NoProfile", "-Command", script], env=env))
 
 

@@ -11,12 +11,11 @@ A voice-channel music bot built with **Java** (Discord, queue, playback) and **P
 - Auto-update and auto-start on Windows
 
 ## 🚀 Quick start (Windows)
-1. Install Python 3.10+.
-2. Run `scripts\setup.bat` (as administrator the first time). It gets Java 25 and the other tools if missing.
-3. Open the **Set Token** shortcut (or edit `.env`).
-4. Open **Start Bot**.
+1. Install Python 3.10+ (with Tcl/Tk).
+2. Run `python manage.py`.
+3. Press **Setup** (run as administrator if the Visual C++ runtime is missing), **Set token**, then **Start**.
 
-Setup creates the shortcuts. To remake them, run `scripts\shortcuts.bat`.
+The window shows the log live and has Update, auto-start and desktop shortcut buttons.
 
 Invite the bot with the `bot` and `applications.commands` scopes, plus View Channel, Send Messages, Embed Links, Connect and Speak.
 
@@ -49,12 +48,8 @@ Plain Termux is not supported.
 | `/leavevc` | Leave and clear the queue | whitelist, owner |
 | `/whitelist` | Add, remove or list trusted users | owner |
 
-## 🔄 Update and auto-start (Windows)
-- `scripts\update.bat` (or the **Update** shortcut): pulls from Git, updates Python packages and portable tools, rebuilds. Stop the bot first. Java is not touched.
-- `python autorun.py`: runs the bot, restarts it after crashes and checks Git every 5 minutes.
-- `python autorun.py --install` (administrator): starts it at boot, or at sign-in if the account has no password.
-- Stop: `schtasks /end /tn DiscordMusicBot`. Remove: `schtasks /delete /tn DiscordMusicBot`.
-- Log: `autorun.log`. Don't run Start Bot at the same time.
+## 🔄 Update and auto-start
+**Update** pulls from Git, updates packages and tools, and rebuilds. **Auto-start on** runs `autorun.py` in the background, which checks Git every 5 minutes. Its output appears in the window as `[auto]` lines.
 
 ## 👤 User install
 In the Developer Portal open Installation, tick **User Install**, and give it the `applications.commands` scope.
