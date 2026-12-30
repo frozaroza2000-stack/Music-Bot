@@ -112,17 +112,33 @@ def pip_install():
     run(VENV_PY, "-m", "pip", "install", "--upgrade", "-r", "python/requirements.txt")
 
 
-def build():
-    """Builds the jar, putting the previous one back if the build fails."""
+def maven_command():
+    """Starts Maven with java itself. mvn.cmd breaks on some Windows paths and variables."""
     mvn = which("mvn")
     if not mvn:
         raise RuntimeError("Maven not found. Press Setup.")
+    home = Path(mvn).resolve().parent.parent
+    launchers = list((home / "boot").glob("plexus-classworlds-*.jar"))
+    javac = which("javac")
+    if not (launchers and javac):
+        return [mvn]
+    return [Path(javac).with_name("java.exe" if WINDOWS else "java"),
+            "-classpath", launchers[0],
+            f"-Dclassworlds.conf={home / 'bin' / 'm2.conf'}",
+            f"-Dmaven.home={home}",
+            f"-Dmaven.multiModuleProjectDirectory={ROOT}",
+            "org.codehaus.plexus.classworlds.launcher.Launcher"]
+
+
+def build():
+    """Builds the jar, putting the previous one back if the build fails."""
+    mvn = maven_command()
     TOOLS.mkdir(exist_ok=True)
     backup = TOOLS / "musicbot.bak"
     if JAR.exists():
         shutil.copy2(JAR, backup)
     try:
-        run(mvn, "-B", "clean", "package")
+        run(*mvn, "-B", "clean", "package")
     except Exception:
         if backup.exists():
             JAR.parent.mkdir(exist_ok=True)

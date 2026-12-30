@@ -56,7 +56,7 @@ final class Media {
         command[0] = Config.PYTHON;
         command[1] = "python/media.py";
         System.arraycopy(args, 0, command, 2, args.length);
-        DataObject result = DataObject.fromJson(run(600, command));
+        DataObject result = DataObject.fromJson(run(1800, command));
         if (!result.getBoolean("ok")) throw new IllegalArgumentException(result.getString("error"));
         return result;
     }
@@ -65,7 +65,9 @@ final class Media {
         Path out = null;
         try {
             out = Files.createTempFile("bot", ".out");
-            Process p = new ProcessBuilder(command)
+            var builder = new ProcessBuilder(command);
+            builder.environment().put("BOT_MAX_BYTES", String.valueOf(Config.maxFileBytes()));
+            Process p = builder
                     .redirectOutput(out.toFile())
                     .redirectError(ProcessBuilder.Redirect.INHERIT)
                     .start();

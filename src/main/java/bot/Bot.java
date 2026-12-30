@@ -105,7 +105,7 @@ final class Bot extends ListenerAdapter {
         var list = List.of(
                 Commands.slash("play", "Play a file, link or YouTube search")
                         .addOption(OptionType.STRING, "query", "YouTube/TikTok/Spotify link or search words")
-                        .addOption(OptionType.ATTACHMENT, "file", "mp3, mp4 or wav"),
+                        .addOption(OptionType.ATTACHMENT, "file", "mp3, mp4, wav or webm"),
                 Commands.slash("controls", "Now playing and playback buttons"),
                 Commands.slash("queuelist", "Show current and upcoming audio"),
                 Commands.slash("leavevc", "Leave voice and clear the queue"),
@@ -284,12 +284,16 @@ final class Bot extends ListenerAdapter {
 
     private Track upload(Message.Attachment a, long user, Path folder) throws Exception {
         String ext = a.getFileExtension() == null ? "" : a.getFileExtension().toLowerCase(Locale.ROOT);
-        if (!Set.of("mp3", "mp4", "wav").contains(ext)) throw new IllegalArgumentException("Only mp3, mp4 or wav.");
-        if (a.getSize() > 200L * 1024 * 1024) throw new IllegalArgumentException("File is over 200 MB.");
+        if (!Set.of("mp3", "mp4", "wav", "webm").contains(ext)) throw new IllegalArgumentException("Only mp3, mp4, wav or webm.");
+        long limit = Config.maxFileBytes();
+        if (limit == 0) throw new IllegalArgumentException("The disk is almost full.");
+        if (a.getSize() > limit) {
+            throw new IllegalArgumentException("File is over the current " + limit / (1024 * 1024) + " MB limit.");
+        }
         Path path = folder.resolve("audio." + ext);
         a.getProxy().downloadToFile(path.toFile()).join();
         int seconds = Media.probeSeconds(path);
-        if (seconds > Config.MAX_SECONDS) throw new IllegalArgumentException("That's longer than the 30:00 limit.");
+        if (seconds > Config.MAX_SECONDS) throw new IllegalArgumentException("That's longer than the 3 hour limit.");
         Track t = new Track(a.getFileName(), "", "", seconds, user, folder);
         t.file = java.util.concurrent.CompletableFuture.completedFuture(path);
         return t;

@@ -3,7 +3,7 @@
 A voice-channel music bot built with **Java** (Discord, queue, playback) and **Python** (yt-dlp lookups and downloads).
 
 ## ✨ Features
-- Plays mp3, mp4 and wav uploads, YouTube, TikTok and Spotify track links, or a YouTube search
+- Plays mp3, mp4, wav and webm uploads, YouTube, TikTok and Spotify track links, or a YouTube search
 - Queue of 20 with pre-download, and files are deleted after use
 - Live `/controls` panel: play/pause, stop, skip, ±10s, loop
 - Queue loop and vote-skip for looped audio
@@ -58,7 +58,7 @@ Music commands still need the bot invited to the server.
 `/quote` with a message link needs the Message Content intent (Portal > Bot), then `MESSAGE_CONTENT=true` in `.env`.
 
 ## 📝 Notes
-- Limits: 30:00 and 200 MB per item.
+- Limits: 3 hours per item. The file size limit follows free disk space: a fifth of what is left after keeping 2 GB spare, up to 1 GB.
 - Spotify links play the closest YouTube match.
 - Skip keeps audio in the queue loop, a passed vote removes it, and Stop clears everything.
 - Only play content you're allowed to. Downloading may break a site's terms.

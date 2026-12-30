@@ -4,6 +4,7 @@
 """
 import html
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -11,8 +12,9 @@ from urllib.parse import urlparse
 
 import yt_dlp
 
-MAX_SECONDS = 30 * 60
-MAX_BYTES = 200 * 1024 * 1024
+MAX_SECONDS = 3 * 60 * 60
+# Set by the Java side from the free disk space.
+MAX_BYTES = int(os.environ.get("BOT_MAX_BYTES", 300 * 1024 * 1024))
 ALLOWED = ("youtube.com", "youtu.be", "tiktok.com", "spotify.com")
 
 
@@ -73,7 +75,7 @@ def info(query):
     if data.get("is_live") or not duration:
         raise ValueError("Live streams and items with unknown length aren't supported.")
     if duration > MAX_SECONDS:
-        raise ValueError("That's longer than the 30:00 limit.")
+        raise ValueError("That's longer than the 3 hour limit.")
     return {"title": data.get("title") or "Unknown", "duration": int(duration),
             "url": data.get("webpage_url") or target, "thumbnail": data.get("thumbnail") or ""}
 
@@ -84,11 +86,13 @@ def download(url, folder):
     opts = {**BASE, "format": "bestaudio/best", "outtmpl": f"{folder}/audio.%(ext)s",
             "max_filesize": MAX_BYTES,
             "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <= {MAX_SECONDS}")}
+    if MAX_BYTES <= 0:
+        raise ValueError("The disk is almost full.")
     with yt_dlp.YoutubeDL(opts) as ydl:
         data = ydl.extract_info(url, download=True)
     files = data.get("requested_downloads") or []
     if not files:
-        raise ValueError("Download was refused (too large or too long).")
+        raise ValueError(f"Download was refused (over {MAX_BYTES // 1048576} MB or 3 hours).")
     return {"path": files[0]["filepath"]}
 
 
