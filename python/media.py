@@ -99,11 +99,71 @@ def translate(path, target):
     return {"text": GoogleTranslator(source="auto", target=target).translate(text) or text}
 
 
+def system():
+    """OS and hardware details for /botstats. Anything unreadable stays "Unknown"."""
+    import ctypes
+    import platform
+    import subprocess
+    from importlib.metadata import version
+
+    def attempt(read):
+        try:
+            return str(read()).strip() or "Unknown"
+        except Exception:
+            return "Unknown"
+
+    def command(*args):
+        return subprocess.run(args, capture_output=True, text=True, timeout=20, check=True).stdout
+
+    def registry(key, name):
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as handle:
+            return winreg.QueryValueEx(handle, name)[0]
+
+    if platform.system() == "Windows":
+        def windows_name():
+            name = registry(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName")
+            build = int(platform.version().split(".")[-1])
+            if build >= 22000:  # Windows 11 still calls itself 10 in the registry
+                name = name.replace("Windows 10", "Windows 11")
+            return f"{name} (build {build})"
+
+        def uptime():
+            tick = ctypes.windll.kernel32.GetTickCount64
+            tick.restype = ctypes.c_uint64
+            return tick() // 1000
+
+        os_name = attempt(windows_name)
+        cpu = attempt(lambda: registry(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString"))
+        gpu = attempt(lambda: ", ".join(command("powershell", "-NoProfile", "-Command",
+                      "(Get-CimInstance Win32_VideoController).Name").split("\n")).strip(", "))
+    else:
+        def linux_cpu():
+            with open("/proc/cpuinfo") as f:
+                return next(line.split(":", 1)[1] for line in f if line.startswith("model name"))
+
+        def uptime():
+            with open("/proc/uptime") as f:
+                return int(float(f.read().split()[0]))
+
+        os_name = attempt(lambda: platform.freedesktop_os_release()["PRETTY_NAME"])
+        cpu = attempt(linux_cpu) if platform.system() == "Linux" else attempt(platform.processor)
+        gpu = attempt(lambda: next(line.split(": ", 1)[1] for line in command("lspci").splitlines()
+                                   if "VGA" in line or "3D" in line))
+    try:
+        seconds = uptime()
+    except Exception:
+        seconds = -1
+    return {"os": os_name, "arch": platform.machine(), "cpu": cpu, "gpu": gpu, "uptime": seconds,
+            "python": platform.python_version(), "ytdlp": attempt(lambda: version("yt-dlp")),
+            "ffmpeg": attempt(lambda: command("ffmpeg", "-version").split()[2].split("-")[0])}
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     try:
         mode, args = sys.argv[1], sys.argv[2:]
-        result = {"info": info, "download": download, "translate": translate}[mode](*args)
+        result = {"info": info, "download": download, "translate": translate, "system": system}[mode](*args)
         print(json.dumps({"ok": True, **result}))
     except Exception as e:
         print(json.dumps({"ok": False, "error": str(e)[:300]}))

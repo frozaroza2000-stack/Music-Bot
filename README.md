@@ -39,6 +39,7 @@ Plain Termux is not supported.
 | `/queuelist` | Current and upcoming audio | everyone |
 | `/skiploop` | Vote to skip looped audio (at least half of listeners) | everyone |
 | `/ping` | Latency | everyone |
+| `/botstats` | Bot, system and hardware image | everyone, user install |
 | `/quote`, Apps > Quote | Quote image | everyone, user install |
 | `/translate`, Apps > Translate | Translate text (sent to Google) | everyone, user install |
 | `/minesweeper` | Easy, medium or hard | everyone, user install |

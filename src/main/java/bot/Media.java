@@ -37,6 +37,10 @@ final class Media {
         }
     }
 
+    static DataObject system() {
+        return python("system");
+    }
+
     static int probeSeconds(Path file) {
         String out = run(60, "ffprobe", "-v", "error", "-protocol_whitelist", "file",
                 "-show_entries", "format=duration", "-of", "csv=p=0", file.toAbsolutePath().toString());

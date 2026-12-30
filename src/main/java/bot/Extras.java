@@ -51,7 +51,8 @@ final class Extras extends ListenerAdapter {
                         .addOption(OptionType.STRING, "text", "Text to translate", true)
                         .addOptions(languages),
                 Commands.message("Translate"),
-                Commands.slash("minesweeper", "Play Minesweeper"));
+                Commands.slash("minesweeper", "Play Minesweeper"),
+                Commands.slash("botstats", "Bot, system and hardware info as an image"));
         anywhere.forEach(c -> {
             c.setIntegrationTypes(IntegrationType.GUILD_INSTALL, IntegrationType.USER_INSTALL);
             c.setContexts(InteractionContextType.ALL);
@@ -78,6 +79,7 @@ final class Extras extends ListenerAdapter {
                     Button.primary("ms:new:medium:" + event.getUser().getId(), "Medium 10x10"),
                     Button.danger("ms:new:hard:" + event.getUser().getId(), "Hard 12x12"))).queue();
             case "serverstats" -> serverStats(event);
+            case "botstats" -> BotStats.send(event);
             default -> { }
         }
     }

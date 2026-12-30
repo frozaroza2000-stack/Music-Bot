@@ -234,6 +234,68 @@ final class Art {
         return png(image);
     }
 
+    private static void ring(Graphics2D g, int x, String title, double share, String detail, Color color) {
+        card(g, x, 560, 353, 270);
+        double value = Math.min(1, Math.max(0, share));
+        g.setStroke(new BasicStroke(18, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+        g.setColor(new Color(255, 255, 255, 35));
+        g.draw(new Arc2D.Double(x + 101, 585, 150, 150, 0, 360, Arc2D.OPEN));
+        g.setColor(color);
+        g.draw(new Arc2D.Double(x + 101, 585, 150, 150, 90, -360 * value, Arc2D.OPEN));
+        g.setColor(Color.WHITE);
+        centred(g, Math.round(value * 100) + "%", new Font("SansSerif", Font.BOLD, 36), x + 176, 673, 110);
+        centred(g, title, new Font("SansSerif", Font.BOLD, 24), x + 176, 778, 320);
+        g.setColor(new Color(200, 200, 215));
+        centred(g, detail, new Font("SansSerif", Font.PLAIN, 20), x + 176, 810, 320);
+    }
+
+    private static void table(Graphics2D g, int x, int w, String title, Map<String, String> rows) {
+        card(g, x, 850, w, 320);
+        g.setFont(new Font("SansSerif", Font.BOLD, 28));
+        g.setColor(GOLD);
+        g.drawString(title, x + 30, 898);
+        int y = 946;
+        for (var row : rows.entrySet()) {
+            g.setFont(new Font("SansSerif", Font.PLAIN, 20));
+            g.setColor(new Color(175, 180, 205));
+            g.drawString(row.getKey(), x + 30, y);
+            g.setColor(Color.WHITE);
+            g.setFont(fit(g, row.getValue(), new Font("SansSerif", Font.BOLD, 21), w - 205));
+            g.drawString(row.getValue(), x + 180, y);
+            y += 42;
+        }
+    }
+
+    /** shares and details are in the order CPU, memory, disk. */
+    static byte[] botStats(BufferedImage avatar, String name, String subtitle, Map<String, String> top,
+                           double[] shares, String[] details, Map<String, String> system,
+                           Map<String, String> software) throws IOException {
+        var image = new BufferedImage(1200, 1200, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = pen(image);
+        backdrop(g, avatar, 1200, 1200);
+        circle(g, avatar, 450, 35, 300);
+        g.setColor(Color.WHITE);
+        centred(g, name, new Font("SansSerif", Font.BOLD, 54), 600, 397, 1100);
+        g.setColor(new Color(215, 215, 230));
+        centred(g, subtitle, new Font("SansSerif", Font.PLAIN, 24), 600, 437, 1100);
+        int x = 50;
+        for (var entry : top.entrySet()) {
+            card(g, x, 460, 260, 82);
+            g.setColor(Color.WHITE);
+            centred(g, entry.getValue(), new Font("SansSerif", Font.BOLD, 34), x + 130, 502, 230);
+            g.setColor(new Color(190, 195, 215));
+            centred(g, entry.getKey(), new Font("SansSerif", Font.PLAIN, 18), x + 130, 530, 230);
+            x += 280;
+        }
+        ring(g, 50, "CPU", shares[0], details[0], new Color(110, 168, 255));
+        ring(g, 423, "Memory", shares[1], details[1], new Color(80, 220, 140));
+        ring(g, 797, "Disk", shares[2], details[2], new Color(255, 115, 210));
+        table(g, 50, 650, "System", system);
+        table(g, 720, 430, "Software", software);
+        g.dispose();
+        return png(image);
+    }
+
     static byte[] board(Minesweeper game) throws IOException {
         int cell = 52, pad = 46, n = game.size, side = pad + n * cell + 14;
         var image = new BufferedImage(side, side + 40, BufferedImage.TYPE_INT_RGB);
