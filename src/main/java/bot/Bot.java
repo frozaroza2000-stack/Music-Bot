@@ -42,6 +42,7 @@ final class Bot extends ListenerAdapter {
 
     @Override
     public void onReady(net.dv8tion.jda.api.events.session.ReadyEvent event) {
+        ticker.scheduleWithFixedDelay(() -> restartIfDue(event.getJDA()), 1, 1, TimeUnit.MINUTES);
         ticker.scheduleWithFixedDelay(() -> {
             for (var entry : players.entrySet()) {
                 try {
@@ -54,11 +55,50 @@ final class Bot extends ListenerAdapter {
         }, 5, 5, TimeUnit.SECONDS);
     }
 
+    private final Map<Long, String> statuses = new ConcurrentHashMap<>();
+
+    /** Shows the song under the voice channel's name. Needs "Set Voice Channel Status". */
+    private void setStatus(Guild guild, String text) {
+        var connected = guild.getAudioManager().getConnectedChannel();
+        if (!(connected instanceof net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel voice)) return;
+        String key = voice.getId() + text;
+        if (key.equals(statuses.put(guild.getIdLong(), key))) return;
+        try {
+            voice.modifyStatus(text).queue(null, error -> System.err.println("Voice status: " + error.getMessage()));
+        } catch (Exception e) {
+            System.err.println("Voice status: " + e.getMessage());
+        }
+    }
+
+    /** After 2 days, restarts when nothing is playing, or after 6 more hours regardless. */
+    private void restartIfDue(net.dv8tion.jda.api.JDA jda) {
+        long hours = java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() / 3_600_000;
+        boolean playing = players.values().stream().anyMatch(p -> p.current() != null);
+        if (hours < 48 || (playing && hours < 54)) return;
+        try {
+            Restart.save();
+            for (Guild guild : jda.getGuilds()) {
+                setStatus(guild, "");
+                guild.getAudioManager().closeAudioConnection();
+            }
+            Thread.sleep(3000); // let the requests go out
+            System.out.println("Scheduled restart");
+            System.exit(Restart.EXIT_CODE);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
     private void tick(Guild guild, Player p) {
         long id = guild.getIdLong();
         var connected = guild.getAudioManager().getConnectedChannel();
         refresh(guild, p);
+        if (connected != null) {
+            Track now = p.current();
+            setStatus(guild, now == null ? "" : cut((p.paused ? "⏸ " : "🎵 ") + now.title, 500));
+        }
         if (connected == null) {
+            statuses.remove(id);
             lastActive.remove(id);
             panels.remove(id);
             return;
@@ -69,6 +109,7 @@ final class Bot extends ListenerAdapter {
             lastActive.put(id, now);
         } else if (now - lastActive.get(id) >= IDLE_LIMIT) {
             p.stop();
+            setStatus(guild, "");
             guild.getAudioManager().closeAudioConnection();
             lastActive.remove(id);
             refresh(guild, p);
@@ -171,6 +212,7 @@ final class Bot extends ListenerAdapter {
             case "queuelist" -> event.replyEmbeds(queueList(player(guild))).queue();
             case "leavevc" -> {
                 player(guild).stop();
+                setStatus(guild, "");
                 guild.getAudioManager().closeAudioConnection();
                 event.reply("Left the voice channel.").queue();
             }

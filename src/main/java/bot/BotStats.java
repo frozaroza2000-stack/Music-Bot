@@ -62,7 +62,7 @@ final class BotStats {
 
         var self = jda.getSelfUser();
         var avatar = Art.read(self.getEffectiveAvatar().download(512).join());
-        long uptime = ManagementFactory.getRuntimeMXBean().getUptime() / 1000;
+        long uptime = (System.currentTimeMillis() - Restart.SINCE) / 1000;
         return Art.botStats(avatar, self.getName(), "Online for " + span(uptime), top,
                 new double[]{cpu, ram == 0 ? 0 : ramUsed / (double) ram, disk == 0 ? 0 : diskUsed / (double) disk},
                 new String[]{vm.availableProcessors() + " threads",

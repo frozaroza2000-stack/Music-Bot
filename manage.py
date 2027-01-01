@@ -31,6 +31,7 @@ def environment():
     env["PATH"] = os.pathsep.join([str(p) for p in extra if p.exists()] + [env["PATH"]])
     env["PYTHON"] = str(VENV_PY)
     env["PYTHONIOENCODING"] = "utf-8"
+    env["NO_COLOR"] = "1"  # keeps colour codes out of the log box
     if (TOOLS / "jdk").exists():
         env["JAVA_HOME"] = str(TOOLS / "jdk")
     return env
@@ -113,32 +114,30 @@ def pip_install():
 
 
 def maven_command():
-    """Starts Maven with java itself. mvn.cmd breaks on some Windows paths and variables."""
+    """Starts Maven with Java directly, because mvn.cmd can fail while parsing Windows paths or variables."""
     mvn = which("mvn")
     if not mvn:
         raise RuntimeError("Maven not found. Press Setup.")
     home = Path(mvn).resolve().parent.parent
-    launchers = list((home / "boot").glob("plexus-classworlds-*.jar"))
+    jars = list((home / "boot").glob("plexus-classworlds-*.jar"))
     javac = which("javac")
-    if not (launchers and javac):
+    if not jars or not javac:
         return [mvn]
-    return [Path(javac).with_name("java.exe" if WINDOWS else "java"),
-            "-classpath", launchers[0],
-            f"-Dclassworlds.conf={home / 'bin' / 'm2.conf'}",
-            f"-Dmaven.home={home}",
-            f"-Dmaven.multiModuleProjectDirectory={ROOT}",
+    java = Path(javac).with_name("java.exe" if WINDOWS else "java")
+    return [java, "-classpath", jars[0], f"-Dclassworlds.conf={home / 'bin' / 'm2.conf'}",
+            f"-Dmaven.home={home}", f"-Dmaven.multiModuleProjectDirectory={ROOT}",
             "org.codehaus.plexus.classworlds.launcher.Launcher"]
 
 
 def build():
     """Builds the jar, putting the previous one back if the build fails."""
-    mvn = maven_command()
+    maven = maven_command()
     TOOLS.mkdir(exist_ok=True)
     backup = TOOLS / "musicbot.bak"
     if JAR.exists():
         shutil.copy2(JAR, backup)
     try:
-        run(*mvn, "-B", "clean", "package")
+        run(*maven, "-B", "clean", "package")
     except Exception:
         if backup.exists():
             JAR.parent.mkdir(exist_ok=True)
@@ -192,6 +191,7 @@ def gui():
     lines = queue.Queue()
     log = lines.put
     bot, busy, buttons = [None], [False], {}
+    restart_wanted = [False]
 
     def running():
         return bot[0] is not None and bot[0].poll() is None
@@ -207,7 +207,10 @@ def gui():
         def read(process):
             for line in process.stdout:
                 log(line.rstrip())
-            log(f"Bot stopped (exit {process.wait()}).")
+            code = process.wait()
+            log(f"Bot stopped (exit {code}).")
+            if code == 75:  # the bot's scheduled restart
+                restart_wanted[0] = True
 
         threading.Thread(target=read, args=(bot[0],), daemon=True).start()
 
@@ -285,6 +288,9 @@ def gui():
     offset = [AUTOLOG.stat().st_size if AUTOLOG.exists() else 0]
 
     def refresh():
+        if restart_wanted[0]:
+            restart_wanted[0] = False
+            start()
         if AUTOLOG.exists():  # also show what the background auto-run is doing
             size = AUTOLOG.stat().st_size
             if size < offset[0]:

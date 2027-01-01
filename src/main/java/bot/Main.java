@@ -17,6 +17,7 @@ public final class Main {
         String token = Config.get("DISCORD_TOKEN", null);
         if (token == null) throw new IllegalStateException("Set DISCORD_TOKEN in .env");
 
+        long since = Restart.SINCE; // read the saved uptime right at boot
         Track.delete(Config.DOWNLOADS); // leftovers from a crash
         Files.createDirectories(Config.DOWNLOADS);
 

@@ -58,6 +58,8 @@ Music commands still need the bot invited to the server.
 `/quote` with a message link needs the Message Content intent (Portal > Bot), then `MESSAGE_CONTENT=true` in `.env`.
 
 ## 📝 Notes
+- The voice channel status shows the current song. Give the bot **Set Voice Channel Status**.
+- The bot restarts itself every 2 days (waiting up to 6 extra hours for music to end). Uptime keeps counting. It needs `manage.py` or auto-start to bring it back.
 - Limits: 3 hours per item. The file size limit follows free disk space: a fifth of what is left after keeping 2 GB spare, up to 1 GB.
 - Spotify links play the closest YouTube match.
 - Skip keeps audio in the queue loop, a passed vote removes it, and Stop clears everything.
