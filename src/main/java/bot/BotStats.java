@@ -16,12 +16,12 @@ final class BotStats {
     private static final double GB = 1024.0 * 1024 * 1024;
 
     static void send(SlashCommandInteractionEvent event) {
-        event.deferReply().queue();
+        event.reply("🖥️ Checking the system...").queue();
         Media.LOOKUPS.execute(() -> {
             try {
-                event.getHook().sendFiles(FileUpload.fromData(draw(event.getJDA()), "botstats.png")).queue();
+                event.getHook().editOriginal("").setFiles(FileUpload.fromData(draw(event.getJDA()), "botstats.png")).queue();
             } catch (Exception e) {
-                event.getHook().sendMessage("Couldn't build bot stats: " + e.getMessage()).queue();
+                event.getHook().editOriginal("Couldn't build bot stats: " + e.getMessage()).queue();
             }
         });
     }

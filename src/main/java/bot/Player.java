@@ -45,6 +45,8 @@ final class Player implements AudioSendHandler {
     volatile double speed = 1.0, pitch = 1.0;
     private byte[] next;
 
+    volatile Runnable changed = () -> { }; // tells Bot to refresh the voice status
+
     Player(Consumer<String> notify) { this.notify = notify; }
 
     synchronized Track current() { return current; }
@@ -89,6 +91,7 @@ final class Player implements AudioSendHandler {
                 if (current != t) return;
                 if (error == null) {
                     open(path, 0);
+                    changed.run();
                 } else {
                     Throwable cause = error.getCause() != null ? error.getCause() : error;
                     notify.accept("Couldn't download **" + t.title + "**: " + cause.getMessage());
@@ -110,6 +113,7 @@ final class Player implements AudioSendHandler {
         }
         Track t = queue.poll();
         if (t != null) start(t);
+        else changed.run();
     }
 
     synchronized void stop() {

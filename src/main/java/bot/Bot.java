@@ -11,12 +11,14 @@ import net.dv8tion.jda.api.modals.Modal;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.entities.*;
+import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel;
 import net.dv8tion.jda.api.events.guild.voice.GuildVoiceUpdateEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.interactions.InteractionContextType;
+import net.dv8tion.jda.api.interactions.InteractionHook;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.*;
 
@@ -50,6 +52,7 @@ final class Bot extends ListenerAdapter {
 
     @Override
     public void onReady(net.dv8tion.jda.api.events.session.ReadyEvent event) {
+        clearLeftovers(event.getJDA());
         ticker.scheduleWithFixedDelay(() -> restartIfDue(event.getJDA()), 1, 1, TimeUnit.MINUTES);
         ticker.scheduleWithFixedDelay(() -> {
             for (var entry : players.entrySet()) {
@@ -65,17 +68,65 @@ final class Bot extends ListenerAdapter {
 
     private final Map<Long, String> statuses = new ConcurrentHashMap<>();
 
+    private static final Path STATUS_FILE = Path.of("status.txt");
+    private final Set<Long> showing = ConcurrentHashMap.newKeySet(); // channels with a song status
+
     /** Shows the song under the voice channel's name. Needs "Set Voice Channel Status". */
-    private void setStatus(Guild guild, String text) {
+    private CompletableFuture<Void> setStatus(Guild guild, String text) {
         var connected = guild.getAudioManager().getConnectedChannel();
-        if (!(connected instanceof net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel voice)) return;
+        if (!(connected instanceof VoiceChannel voice)) return CompletableFuture.completedFuture(null);
         String key = voice.getId() + text;
-        if (key.equals(statuses.put(guild.getIdLong(), key))) return;
+        if (key.equals(statuses.put(guild.getIdLong(), key))) return CompletableFuture.completedFuture(null);
+        return sendStatus(voice, text).whenComplete((ok, error) -> {
+            if (error != null) statuses.remove(guild.getIdLong(), key); // try again next time
+        });
+    }
+
+    private CompletableFuture<Void> sendStatus(VoiceChannel voice, String text) {
         try {
-            voice.modifyStatus(text).queue(null, error -> System.err.println("Voice status: " + error.getMessage()));
+            return voice.modifyStatus(text).submit().whenComplete((ok, error) -> {
+                if (error != null) {
+                    System.err.println("Voice status: " + error.getMessage());
+                    return;
+                }
+                if (text.isEmpty()) showing.remove(voice.getIdLong());
+                else showing.add(voice.getIdLong());
+                saveShowing();
+            });
         } catch (Exception e) {
             System.err.println("Voice status: " + e.getMessage());
+            return CompletableFuture.failedFuture(e);
         }
+    }
+
+    private synchronized void saveShowing() {
+        try {
+            Files.write(STATUS_FILE, showing.stream().map(String::valueOf).toList());
+        } catch (java.io.IOException e) {
+            System.err.println("Could not save status.txt: " + e.getMessage());
+        }
+    }
+
+    /** Clears statuses left behind if the bot was force-closed. Needs Manage Channels. */
+    private void clearLeftovers(net.dv8tion.jda.api.JDA jda) {
+        try {
+            if (!Files.exists(STATUS_FILE)) return;
+            for (String line : Files.readAllLines(STATUS_FILE)) {
+                if (line.isBlank()) continue;
+                VoiceChannel voice = jda.getVoiceChannelById(line.trim());
+                if (voice != null) sendStatus(voice, "");
+            }
+        } catch (Exception e) {
+            System.err.println("Could not clear old statuses: " + e.getMessage());
+        }
+    }
+
+    /** Clears the status first: once disconnected, Discord may refuse the change. */
+    private CompletableFuture<Void> leave(Guild guild) {
+        return setStatus(guild, "").orTimeout(5, TimeUnit.SECONDS).handle((ok, error) -> {
+            guild.getAudioManager().closeAudioConnection();
+            return null;
+        });
     }
 
     /** After 2 days, restarts when nothing is playing, or after 6 more hours regardless. */
@@ -85,11 +136,9 @@ final class Bot extends ListenerAdapter {
         if (hours < 48 || (playing && hours < 54)) return;
         try {
             Restart.save();
-            for (Guild guild : jda.getGuilds()) {
-                setStatus(guild, "");
-                guild.getAudioManager().closeAudioConnection();
-            }
-            Thread.sleep(3000); // let the requests go out
+            var leaving = jda.getGuilds().stream().map(this::leave).toArray(CompletableFuture[]::new);
+            CompletableFuture.allOf(leaving).join();
+            Thread.sleep(1000); // let the disconnects go out
             System.out.println("Scheduled restart");
             System.exit(Restart.EXIT_CODE);
         } catch (Exception e) {
@@ -97,13 +146,17 @@ final class Bot extends ListenerAdapter {
         }
     }
 
+    private void updateStatus(Guild guild, Player p) {
+        Track now = p.current();
+        setStatus(guild, now == null ? "" : cut((p.paused ? "⏸ " : "🎵 ") + now.title, 500));
+    }
+
     private void tick(Guild guild, Player p) {
         long id = guild.getIdLong();
         var connected = guild.getAudioManager().getConnectedChannel();
         refresh(guild, p);
         if (connected != null) {
-            Track now = p.current();
-            setStatus(guild, now == null ? "" : cut((p.paused ? "⏸ " : "🎵 ") + now.title, 500));
+            updateStatus(guild, p);
         }
         if (connected == null) {
             statuses.remove(id);
@@ -117,8 +170,7 @@ final class Bot extends ListenerAdapter {
             lastActive.put(id, now);
         } else if (now - lastActive.get(id) >= IDLE_LIMIT) {
             p.stop();
-            setStatus(guild, "");
-            guild.getAudioManager().closeAudioConnection();
+            leave(guild);
             lastActive.remove(id);
             refresh(guild, p);
             panels.remove(id);
@@ -155,7 +207,7 @@ final class Bot extends ListenerAdapter {
                 Commands.message("Play to VC"),
                 Commands.slash("play", "Play a file, link or YouTube search")
                         .addOption(OptionType.STRING, "query", "YouTube/TikTok/Spotify link or search words")
-                        .addOption(OptionType.ATTACHMENT, "file", "mp3, mp4, wav or webm"),
+                        .addOption(OptionType.ATTACHMENT, "file", "mp3, mp4, wav, webm or midi"),
                 Commands.slash("controls", "Now playing and playback buttons"),
                 Commands.slash("queuelist", "Show current and upcoming audio"),
                 Commands.slash("leavevc", "Leave voice and clear the queue"),
@@ -186,6 +238,11 @@ final class Bot extends ListenerAdapter {
                 if (channel != null) channel.sendMessage(message).queue();
             });
             guild.getAudioManager().setSendingHandler(p);
+            p.changed = () -> {
+                ticker.execute(() -> updateStatus(guild, p));
+                // Again shortly after, in case the voice connection wasn't ready yet.
+                ticker.schedule(() -> updateStatus(guild, p), 1500, TimeUnit.MILLISECONDS);
+            };
             return p;
         });
     }
@@ -221,8 +278,7 @@ final class Bot extends ListenerAdapter {
             case "queuelist" -> event.replyEmbeds(queueList(player(guild))).queue();
             case "leavevc" -> {
                 player(guild).stop();
-                setStatus(guild, "");
-                guild.getAudioManager().closeAudioConnection();
+                leave(guild);
                 event.reply("Left the voice channel.").queue();
             }
             case "volume" -> {
@@ -232,11 +288,10 @@ final class Bot extends ListenerAdapter {
             case "speed", "pitch" -> {
                 Player p = player(guild);
                 double value = event.getOption("value").getAsDouble();
-                event.deferReply().queue();
                 if (name.equals("speed")) p.speed = value;
                 else p.pitch = value;
                 p.refilter();
-                event.getHook().sendMessage(name + " set to " + value + "x").queue();
+                event.reply(name + " set to " + value + "x").queue();
             }
             case "whitelist" -> whitelist(event);
             case "queueloop" -> {
@@ -303,7 +358,9 @@ final class Bot extends ListenerAdapter {
             event.reply("I'm already in another voice channel.").setEphemeral(true).queue();
             return;
         }
-        event.deferReply().queue();
+        boolean midi = attachment != null && attachment.getFileName().toLowerCase(Locale.ROOT).matches(".*\\.midi?");
+        event.reply(midi ? "🎹 Rendering the MIDI file..."
+                : attachment != null ? "📥 Reading the file..." : "🔍 Looking it up...").queue();
         textChannels.put(guild.getIdLong(), event.getChannelIdLong());
         long user = event.getUser().getIdLong();
 
@@ -318,18 +375,40 @@ final class Bot extends ListenerAdapter {
                 int place = p.add(track);
                 if (place < 0) {
                     track.discard();
-                    event.getHook().sendMessage("The queue is full (20).").queue();
+                    event.getHook().editOriginal("The queue is full (20).").queue();
                 } else {
-                    event.getHook().sendMessage((place == 0 ? "Playing **" : "Queued #" + place + " **")
+                    String done = (place == 0 ? "▶️ Playing **" : "📋 Queued #" + place + " **")
                             + track.title + "** (" + Track.time(track.duration) + ")"
-                            + (track.url.isEmpty() ? "" : "\n" + track.url)).queue();
+                            + (track.url.isEmpty() ? "" : "\n" + track.url);
+                    if (place == 0) follow(event.getHook(), track, done, "");
+                    else event.getHook().editOriginal(done).queue();
                 }
             } catch (Exception e) {
                 if (track != null) track.discard();
                 else Track.delete(folder);
-                event.getHook().sendMessage("Couldn't play that: " + e.getMessage()).queue();
+                event.getHook().editOriginal("Couldn't play that: " + e.getMessage()).queue();
             }
         });
+    }
+
+    /** Keeps the reply updated with the download percentage until the audio is ready. */
+    private void follow(InteractionHook hook, Track track, String done, String shown) {
+        if (track.discarded) {
+            hook.editOriginal("⏹️ **" + track.title + "** was stopped or skipped.").queue();
+        } else if (track.file.isDone()) {
+            hook.editOriginal(track.file.isCompletedExceptionally()
+                    ? "Couldn't download **" + track.title + "**." : done).queue();
+        } else {
+            String percent = "";
+            try {
+                percent = " " + Integer.parseInt(Files.readString(track.folder.resolve("progress.txt")).trim()) + "%";
+            } catch (java.io.IOException | NumberFormatException ignored) {
+                // not started yet
+            }
+            String text = "⬇️ Downloading **" + track.title + "**..." + percent;
+            if (!text.equals(shown)) hook.editOriginal(text).queue(null, error -> { });
+            ticker.schedule(() -> follow(hook, track, done, text), 2, TimeUnit.SECONDS);
+        }
     }
 
     private Track lookup(String query, long user, Path folder) {
@@ -340,7 +419,7 @@ final class Bot extends ListenerAdapter {
 
     private Track upload(Message.Attachment a, long user, Path folder) throws Exception {
         String ext = a.getFileExtension() == null ? "" : a.getFileExtension().toLowerCase(Locale.ROOT);
-        if (!Set.of("mp3", "mp4", "wav", "webm").contains(ext)) throw new IllegalArgumentException("Only mp3, mp4, wav or webm.");
+        if (!Set.of("mp3", "mp4", "wav", "webm", "mid", "midi").contains(ext)) throw new IllegalArgumentException("Only mp3, mp4, wav, webm, mid or midi.");
         long limit = Config.maxFileBytes();
         if (limit == 0) throw new IllegalArgumentException("The disk is almost full.");
         if (a.getSize() > limit) {
@@ -348,6 +427,12 @@ final class Bot extends ListenerAdapter {
         }
         Path path = folder.resolve("audio." + ext);
         a.getProxy().downloadToFile(path.toFile()).join();
+        if (ext.startsWith("mid")) {
+            Path rendered = folder.resolve("audio.m4a");
+            Midi.render(path, rendered, Config.MAX_SECONDS);
+            Files.delete(path);
+            path = rendered;
+        }
         int seconds = Media.probeSeconds(path);
         if (seconds > Config.MAX_SECONDS) throw new IllegalArgumentException("That's longer than the 3 hour limit.");
         Track t = new Track(a.getFileName(), "", "", seconds, user, folder);
@@ -431,7 +516,10 @@ final class Bot extends ListenerAdapter {
         }
         event.deferEdit().queue();
         switch (id.substring(2)) {
-            case "toggle" -> p.paused = !p.paused;
+            case "toggle" -> {
+                p.paused = !p.paused;
+                p.changed.run();
+            }
             case "stop" -> p.stop();
             case "skip" -> p.advance(true);
             case "back" -> p.seek(p.position() - 10);
@@ -494,7 +582,7 @@ final class Bot extends ListenerAdapter {
         }
         for (Message.Attachment a : target.getAttachments()) {
             String ext = a.getFileExtension() == null ? "" : a.getFileExtension().toLowerCase(Locale.ROOT);
-            if (Set.of("mp3", "mp4", "wav", "webm").contains(ext)) {
+            if (Set.of("mp3", "mp4", "wav", "webm", "mid", "midi").contains(ext)) {
                 enqueue(event, null, a);
                 return;
             }
@@ -560,6 +648,11 @@ final class Bot extends ListenerAdapter {
         if (event.getMember().equals(event.getGuild().getSelfMember()) && event.getChannelJoined() == null) {
             Player p = players.get(event.getGuild().getIdLong());
             if (p != null) p.stop();
+            // Disconnected by someone else: try to clear the status (needs Manage Channels by now).
+            if (event.getChannelLeft() instanceof VoiceChannel left && showing.contains(left.getIdLong())) {
+                statuses.remove(event.getGuild().getIdLong());
+                sendStatus(left, "");
+            }
         }
     }
 }

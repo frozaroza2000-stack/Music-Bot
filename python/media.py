@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 from urllib.parse import urlparse
 
@@ -25,12 +26,31 @@ class StderrLogger:
 
 
 BASE = {"quiet": True, "no_warnings": True, "noprogress": True,
-        "noplaylist": True, "logger": StderrLogger()}
+        "noplaylist": True, "logger": StderrLogger(),
+        "js_runtimes": {"deno": {}, "node": {}}}  # Deno first, Node if Deno is missing
 
 
 def host_of(url):
     host = (urlparse(url).hostname or "").lower()
     return next((d for d in ALLOWED if host == d or host.endswith("." + d)), None)
+
+
+# A YouTube client that needs no JavaScript challenge, so lookups and downloads start sooner.
+NO_JS = {"youtube": {"player_client": ["visionos"], "player_skip": ["js"]}}
+
+
+def extract(url, opts, download=False):
+    """Tries the fast way first on YouTube, then yt-dlp's normal way if that fails."""
+    if host_of(url) in ("youtube.com", "youtu.be"):
+        try:
+            with yt_dlp.YoutubeDL({**opts, "extractor_args": NO_JS}) as ydl:
+                data = ydl.extract_info(url, download=download)
+            if not download or data.get("requested_downloads"):
+                return data
+        except Exception as e:
+            print(f"Fast path failed, solving the JS challenge instead: {e}", file=sys.stderr)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.extract_info(url, download=download)
 
 
 def spotify_search_terms(url):
@@ -61,15 +81,15 @@ def info(query):
     else:
         target = f"ytsearch1:{query}"
 
-    with yt_dlp.YoutubeDL({**BASE, "extract_flat": "in_playlist"}) as ydl:
-        data = ydl.extract_info(target, download=False)
-        if "entries" in data:
-            if not target.startswith("ytsearch"):
-                raise ValueError("Playlists aren't supported.")
-            entries = list(data["entries"])
-            if not entries:
-                raise ValueError("No results.")
-            data = ydl.extract_info(entries[0]["url"], download=False)
+    flat = {**BASE, "extract_flat": "in_playlist"}
+    data = extract(target, flat)
+    if "entries" in data:
+        if not target.startswith("ytsearch"):
+            raise ValueError("Playlists aren't supported.")
+        entries = list(data["entries"])
+        if not entries:
+            raise ValueError("No results.")
+        data = extract(entries[0]["url"], BASE)
 
     duration = data.get("duration")
     if data.get("is_live") or not duration:
@@ -88,8 +108,16 @@ def download(url, folder):
             "match_filter": yt_dlp.utils.match_filter_func(f"!is_live & duration <= {MAX_SECONDS}")}
     if MAX_BYTES <= 0:
         raise ValueError("The disk is almost full.")
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        data = ydl.extract_info(url, download=True)
+    def progress(d):
+        total = d.get("total_bytes") or d.get("total_bytes_estimate")
+        if d["status"] == "downloading" and total:
+            with open(f"{folder}/progress.txt", "w") as f:  # read by the Java side
+                f.write(str(min(99, int(d.get("downloaded_bytes", 0) * 100 / total))))
+
+    opts["progress_hooks"] = [progress]
+    started = time.monotonic()
+    data = extract(url, {**opts, "overwrites": True, "continuedl": False}, download=True)
+    print(f"Downloaded in {time.monotonic() - started:.1f} s", file=sys.stderr)
     files = data.get("requested_downloads") or []
     if not files:
         raise ValueError(f"Download was refused (over {MAX_BYTES // 1048576} MB or 3 hours).")

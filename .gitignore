@@ -16,3 +16,4 @@ set-token.bat
 .env.tmp
 *.lnk
 restart.state
+status.txt

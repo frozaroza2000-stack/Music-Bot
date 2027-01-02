@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 TOOLS = ROOT / "tools"
 JAR = ROOT / "target" / "musicbot.jar"
 LOG = ROOT / "autorun.log"
-CHECK_SECONDS = 300
+CHECK_SECONDS = 30
 
 
 def log(message):
@@ -25,7 +25,7 @@ def log(message):
 
 def environment():
     env = dict(os.environ)
-    extra = [TOOLS / "jdk" / "bin", TOOLS / "maven" / "bin", TOOLS / "ffmpeg" / "bin", TOOLS / "deno"]
+    extra = [TOOLS / "jdk" / "bin", TOOLS / "maven" / "bin", TOOLS / "ffmpeg" / "bin", TOOLS / "deno", TOOLS / "node"]
     env["PATH"] = os.pathsep.join([str(p) for p in extra if p.exists()] + [env["PATH"]])
     env["PYTHON"] = str(ROOT / ".venv" / "Scripts" / "python.exe")
     env["NOPAUSE"] = "1"
@@ -112,7 +112,7 @@ def run():
                         log("Updater changed, reloading")
                         sys.exit(subprocess.call([sys.executable, __file__]))
                     bot = start_bot()
-            time.sleep(15)
+            time.sleep(5)
             if bot is None or bot.poll() is not None:
                 log("Bot is not running, restarting")
                 bot = start_bot()

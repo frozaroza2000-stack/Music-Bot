@@ -1,4 +1,5 @@
 """Control panel for the bot. Run `python manage.py`. (`update` and `deps` run without a window.)"""
+import json
 import os
 import queue
 import re
@@ -27,7 +28,7 @@ def console_python():
 
 def environment():
     env = dict(os.environ)
-    extra = [TOOLS / "jdk" / "bin", TOOLS / "maven" / "bin", TOOLS / "ffmpeg" / "bin", TOOLS / "deno"]
+    extra = [TOOLS / "jdk" / "bin", TOOLS / "maven" / "bin", TOOLS / "ffmpeg" / "bin", TOOLS / "deno", TOOLS / "node"]
     env["PATH"] = os.pathsep.join([str(p) for p in extra if p.exists()] + [env["PATH"]])
     env["PYTHON"] = str(VENV_PY)
     env["PYTHONIOENCODING"] = "utf-8"
@@ -86,9 +87,30 @@ def java_version():
     return int(found.group(1)) if found else 0
 
 
+def node_version():
+    node = which("node")
+    if not node:
+        return (0,)
+    out = subprocess.run([node, "--version"], capture_output=True, text=True, creationflags=NO_WINDOW).stdout
+    return tuple(int(n) for n in re.findall(r"\d+", out)[:3]) or (0,)
+
+
+def install_node():
+    """Installs or upgrades a portable Node.js LTS. yt-dlp needs version 22 or newer."""
+    portable = (TOOLS / "node" / "node.exe").exists()
+    have = node_version()
+    if have >= (22,) and not portable:
+        return  # a recent Node is already installed on this computer
+    with urllib.request.urlopen("https://nodejs.org/dist/index.json", timeout=60) as response:
+        latest = next(r["version"] for r in json.load(response) if r["lts"])  # newest first
+    if have < tuple(int(n) for n in latest.lstrip("v").split(".")):
+        fetch(f"https://nodejs.org/dist/{latest}/node-{latest}-win-x64.zip", "node")
+
+
 def install_tools():
     if not WINDOWS:
         return
+    install_node()
     if not (TOOLS / "jdk").exists() and java_version() < 25:
         fetch("https://api.adoptium.net/v3/binary/latest/25/ga/windows/x64/jdk/hotspot/normal/eclipse", "jdk")
     if not which("mvn"):
@@ -191,6 +213,8 @@ def setup():
 def deps():
     pip_install()
     try:
+        if WINDOWS:
+            install_node()
         if (TOOLS / "deno" / "deno.exe").exists():
             run(TOOLS / "deno" / "deno.exe", "upgrade")
         if (TOOLS / "ffmpeg").exists():

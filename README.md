@@ -3,7 +3,7 @@
 A voice-channel music bot built with **Java** (Discord, queue, playback) and **Python** (yt-dlp lookups and downloads).
 
 ## ✨ Features
-- Plays mp3, mp4, wav and webm uploads, YouTube, TikTok and Spotify track links, or a YouTube search
+- Plays mp3, mp4, wav, webm and MIDI uploads, YouTube, TikTok and Spotify track links, or a YouTube search
 - Queue of 20 with pre-download, and files are deleted after use
 - Live `/controls` panel: play/pause, stop, skip, ±10s, loop
 - Queue loop and vote-skip for looped audio
@@ -50,7 +50,7 @@ Plain Termux is not supported.
 | `/whitelist` | Add, remove or list trusted users | owner |
 
 ## 🔄 Update and auto-start
-**Update** pulls from Git, updates packages and tools, and rebuilds. **Auto-start on** runs `autorun.py` in the background, which checks Git every 5 minutes, force-kills every copy of the bot before updating, and runs with administrator rights. Its output appears in the window as `[auto]` lines.
+**Update** pulls from Git, updates packages and tools, and rebuilds. **Auto-start on** runs `autorun.py` in the background, which checks Git every 30 seconds, force-kills every copy of the bot before updating, and runs with administrator rights. Its output appears in the window as `[auto]` lines.
 
 ## 👤 User install
 In the Developer Portal open Installation, tick **User Install**, and give it the `applications.commands` scope.
@@ -59,6 +59,8 @@ Music commands still need the bot invited to the server.
 `/quote` with a message link needs the Message Content intent (Portal > Bot), then `MESSAGE_CONTENT=true` in `.env`.
 
 ## 📝 Notes
+- Setup and Update install Node.js LTS as a second JavaScript runtime for yt-dlp. Deno is used first.
+- MIDI files are rendered with the GeneralUser GS soundfont by S. Christian Collins (`soundfonts/`).
 - 30 seconds after someone joins an empty voice channel, the bot offers to play music (at most once per 30 minutes per server). Turn it off with `KNOCK=false` in `.env`.
 - **Stop** kills every copy of the bot, including auto-start. Press **Auto-start on** to resume it.
 - The voice channel status shows the current song. Give the bot **Set Voice Channel Status**.

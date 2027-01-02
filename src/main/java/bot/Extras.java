@@ -70,7 +70,7 @@ final class Extras extends ListenerAdapter {
             case "quote" -> quoteCommand(event);
             case "translate" -> {
                 var to = event.getOption("to");
-                event.deferReply().queue();
+                event.reply("🌐 Translating...").queue();
                 translate(event.getHook(), event.getOption("text").getAsString(),
                         to == null ? language(event.getUserLocale().getLocale()) : to.getAsString());
             }
@@ -88,14 +88,14 @@ final class Extras extends ListenerAdapter {
     public void onMessageContextInteraction(MessageContextInteractionEvent event) {
         Message target = event.getTarget();
         if (event.getName().equals("Quote")) {
-            event.deferReply().queue();
+            event.reply("🎨 Making the quote...").queue();
             quote(event.getHook(), target);
         } else if (event.getName().equals("Translate")) {
             if (target.getContentDisplay().isBlank()) {
                 event.reply("That message has no text.").setEphemeral(true).queue();
                 return;
             }
-            event.deferReply(true).queue();
+            event.reply("🌐 Translating...").setEphemeral(true).queue();
             translate(event.getHook(), target.getContentDisplay(), language(event.getUserLocale().getLocale()));
         }
     }
@@ -109,7 +109,7 @@ final class Extras extends ListenerAdapter {
             return;
         }
         if (text != null) {
-            event.deferReply().queue();
+            event.reply("🎨 Making the quote...").queue();
             User user = event.getUser();
             sendQuote(event.getHook(), user, user.getEffectiveName(), text.getAsString());
             return;
@@ -122,20 +122,20 @@ final class Extras extends ListenerAdapter {
             event.reply("Use a message from this channel.").setEphemeral(true).queue();
             return;
         }
-        event.deferReply().queue();
+        event.reply("🎨 Making the quote...").queue();
         try {
             event.getChannel().retrieveMessageById(m.group(2)).queue(
                     message -> quote(event.getHook(), message),
-                    error -> event.getHook().sendMessage("I can't read that message. Right-click it instead.").queue());
+                    error -> event.getHook().editOriginal("I can't read that message. Right-click it instead.").queue());
         } catch (Exception e) {
-            event.getHook().sendMessage("I can't read this channel. Right-click the message instead.").queue();
+            event.getHook().editOriginal("I can't read this channel. Right-click the message instead.").queue();
         }
     }
 
     private void quote(InteractionHook hook, Message message) {
         String text = message.getContentDisplay();
         if (text.isBlank()) {
-            hook.sendMessage("I see no text in that message. By link, this needs the Message Content intent; "
+            hook.editOriginal("I see no text in that message. By link, this needs the Message Content intent; "
                     + "right-click always works.").queue();
             return;
         }
@@ -149,9 +149,9 @@ final class Extras extends ListenerAdapter {
         user.getEffectiveAvatar().download(512).thenAcceptAsync(stream -> {
             try {
                 byte[] image = Art.quote(Art.read(stream), name, user.getName(), trimmed);
-                hook.sendFiles(FileUpload.fromData(image, "quote.png")).queue();
+                hook.editOriginal("").setFiles(FileUpload.fromData(image, "quote.png")).queue();
             } catch (Exception e) {
-                hook.sendMessage("Couldn't make the quote: " + e.getMessage()).queue();
+                hook.editOriginal("Couldn't make the quote: " + e.getMessage()).queue();
             }
         }, Media.LOOKUPS);
     }
@@ -166,11 +166,11 @@ final class Extras extends ListenerAdapter {
         Media.LOOKUPS.execute(() -> {
             try {
                 String result = Media.translate(text, to);
-                hook.sendMessageEmbeds(new EmbedBuilder().setTitle("Translation (" + to + ")")
+                hook.editOriginal("").setEmbeds(new EmbedBuilder().setTitle("Translation (" + to + ")")
                         .setDescription(result.length() > 4000 ? result.substring(0, 4000) + "…" : result)
                         .build()).queue();
             } catch (Exception e) {
-                hook.sendMessage("Translation failed: " + e.getMessage()).queue();
+                hook.editOriginal("Translation failed: " + e.getMessage()).queue();
             }
         });
     }
@@ -181,7 +181,7 @@ final class Extras extends ListenerAdapter {
             event.reply("Add the bot to this server to use server stats.").setEphemeral(true).queue();
             return;
         }
-        event.deferReply().queue();
+        event.reply("📊 Gathering server stats...").queue();
         Media.LOOKUPS.execute(() -> {
             try {
                 var meta = guild.retrieveMetaData().complete();
@@ -199,10 +199,10 @@ final class Extras extends ListenerAdapter {
                 values.put("Emojis", String.valueOf(guild.getEmojiCache().size()));
                 values.put("Stickers", String.valueOf(guild.getStickerCache().size()));
                 String subtitle = "Owner: " + owner + "  •  Created " + guild.getTimeCreated().toLocalDate();
-                event.getHook().sendFiles(FileUpload.fromData(
+                event.getHook().editOriginal("").setFiles(FileUpload.fromData(
                         Art.stats(icon, guild.getName(), subtitle, values), "stats.png")).queue();
             } catch (Exception e) {
-                event.getHook().sendMessage("Couldn't build server stats: " + e.getMessage()).queue();
+                event.getHook().editOriginal("Couldn't build server stats: " + e.getMessage()).queue();
             }
         });
     }
