@@ -72,8 +72,19 @@ def stop_bot(bot):
             bot.wait()
 
 
+def kill_all_bots():
+    """taskkill every copy, including ones started from manage.py."""
+    import manage
+    manage.log = log
+    try:
+        manage.kill_matching("java", "musicbot.jar")
+    except Exception as e:
+        log(f"Could not kill the bot: {e}")
+
+
 def update():
-    log("New commits found, updating")
+    log("New commits found, stopping the bot and updating")
+    kill_all_bots()
     with LOG.open("a") as out:
         code = subprocess.call([sys.executable.replace("pythonw.exe", "python.exe"), "manage.py", "update"], cwd=ROOT, env=environment(),
                                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
@@ -81,7 +92,8 @@ def update():
 
 
 def own_hash():
-    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    data = Path(__file__).read_bytes() + (ROOT / "manage.py").read_bytes()
+    return hashlib.sha256(data).hexdigest()
 
 
 def run():
@@ -97,7 +109,7 @@ def run():
                     update()
                     failed = commit if new_commit() == commit else None
                     if own_hash() != started_as:
-                        log("autorun.py changed, reloading")
+                        log("Updater changed, reloading")
                         sys.exit(subprocess.call([sys.executable, __file__]))
                     bot = start_bot()
             time.sleep(15)
@@ -120,10 +132,10 @@ $action = New-ScheduledTaskAction -Execute $env:BOT_PY -Argument ('"' + $env:BOT
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 $task = @{ TaskName = 'DiscordMusicBot'; Action = $action; Settings = $settings; Force = $true }
 if ($plain) {
-    Register-ScheduledTask @task -Trigger (New-ScheduledTaskTrigger -AtStartup) -User $user -Password $plain | Out-Null
+    Register-ScheduledTask @task -Trigger (New-ScheduledTaskTrigger -AtStartup) -User $user -Password $plain -RunLevel Highest | Out-Null
 } else {
     # Windows won't run background tasks for blank passwords, so start at sign-in instead.
-    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     Register-ScheduledTask @task -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Principal $principal | Out-Null
 }
 Start-ScheduledTask -TaskName 'DiscordMusicBot'

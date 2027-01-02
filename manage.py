@@ -113,6 +113,39 @@ def pip_install():
     run(VENV_PY, "-m", "pip", "install", "--upgrade", "-r", "python/requirements.txt")
 
 
+def kill_matching(image, text):
+    """Force-kills every process of this kind whose command line contains text, with its children."""
+    if not WINDOWS:
+        subprocess.run(["pkill", "-9", "-f", f"{image}.*{text}"])
+        return
+    script = (f"Get-CimInstance Win32_Process | Where-Object {{ $_.Name -like '{image}*' -and "
+              f"$_.CommandLine -like '*{text}*' }} | ForEach-Object {{ taskkill /F /T /PID $_.ProcessId }}")
+    run("powershell", "-NoProfile", "-Command", script, ok=(0, 1, 128))
+
+
+def jar_locked():
+    """Windows won't rename a jar that a running bot still has open."""
+    if not (WINDOWS and JAR.exists()):
+        return False
+    try:
+        probe = JAR.with_suffix(".probe")
+        JAR.replace(probe)
+        probe.replace(JAR)
+        return False
+    except OSError:
+        return True
+
+
+def stop_everything():
+    """Stops auto-start first so it can't bring the bot back, then every copy of the bot."""
+    if WINDOWS:
+        run("schtasks", "/end", "/tn", "DiscordMusicBot", ok=(0, 1))  # 1: no such task
+    kill_matching("py", "autorun.py")
+    kill_matching("java", "musicbot.jar")
+    if jar_locked():
+        raise RuntimeError("The bot is still running. Reopen manage.py from an administrator cmd.")
+
+
 def maven_command():
     """Starts Maven with Java directly, because mvn.cmd can fail while parsing Windows paths or variables."""
     mvn = which("mvn")
@@ -132,6 +165,7 @@ def maven_command():
 def build():
     """Builds the jar, putting the previous one back if the build fails."""
     maven = maven_command()
+    kill_matching("java", "musicbot.jar")  # a leftover copy would lock the jar
     TOOLS.mkdir(exist_ok=True)
     backup = TOOLS / "musicbot.bak"
     if JAR.exists():
@@ -179,6 +213,20 @@ def save_token(token):
     env_file.write_text("\n".join([f"DISCORD_TOKEN={token}", *lines]) + "\n", encoding="utf-8")
 
 
+def relaunch_as_admin():
+    """Shows the Windows admin prompt. Returns True if an elevated copy was started."""
+    if not WINDOWS:
+        return False
+    import ctypes
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        return False
+    windowless = Path(sys.executable).with_name("pythonw.exe")
+    program = str(windowless) if windowless.exists() else sys.executable
+    arguments = subprocess.list2cmdline([str(Path(__file__).resolve())])
+    result = ctypes.windll.shell32.ShellExecuteW(None, "runas", program, arguments, str(ROOT), 1)
+    return result > 32  # 32 or less: the prompt was declined or failed
+
+
 def gui():
     global log
     import tkinter as tk
@@ -215,6 +263,8 @@ def gui():
         threading.Thread(target=read, args=(bot[0],), daemon=True).start()
 
     def stop():
+        """Stops only the copy started from this window."""
+        restart_wanted[0] = False
         if running():
             bot[0].terminate()
             try:
@@ -222,16 +272,21 @@ def gui():
             except subprocess.TimeoutExpired:
                 bot[0].kill()
 
+    def stop_all():
+        stop()
+        stop_everything()
+        restart_wanted[0] = False
+
     def task(name, job, stops_bot=False):
         if busy[0]:
             return log("Please wait for the current task.")
-        if stops_bot:
-            stop()
         busy[0] = True
         log(f"--- {name} ---")
 
         def work():
             try:
+                if stops_bot:
+                    stop_all()
                 job()
                 log(f"--- {name} finished ---")
             except Exception as e:
@@ -252,9 +307,8 @@ def gui():
                                           show="*", parent=window)
         if password is None:
             return
-        stop()  # the task starts its own copy
         env = dict(environment(), BOT_PW=password)
-        task("Install auto-start", lambda: run(console_python(), "autorun.py", "--install", env=env))
+        task("Install auto-start", lambda: run(console_python(), "autorun.py", "--install", env=env), True)
 
     def auto_off():
         if messagebox.askyesno("Auto-start", "Stop and remove auto-start?", parent=window):
@@ -273,7 +327,7 @@ def gui():
 
     bar = tk.Frame(window)
     bar.pack(fill="x", padx=8, pady=8)
-    actions = [("▶ Start", start), ("■ Stop", stop),
+    actions = [("▶ Start", start), ("■ Stop", lambda: task("Stop", stop_all)),
                ("Setup", lambda: task("Setup", setup, True)), ("Update", lambda: task("Update", update, True)),
                ("Set token", token), ("Auto-start on", auto_on), ("Auto-start off", auto_off),
                ("Shortcut", shortcut), ("Clear log", lambda: box.delete("1.0", "end"))]
@@ -321,6 +375,10 @@ def gui():
         window.destroy()
 
     window.protocol("WM_DELETE_WINDOW", close)
+    if WINDOWS:
+        import ctypes
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            log("Running without administrator rights. Stop and Setup may not work fully.")
     refresh()
     window.mainloop()
 
@@ -333,5 +391,5 @@ if __name__ == "__main__":
         except Exception as e:
             log(f"FAILED: {e}")
             sys.exit(1)
-    else:
+    elif not relaunch_as_admin():
         gui()

@@ -1,6 +1,13 @@
 package bot;
 
 import net.dv8tion.jda.api.EmbedBuilder;
+import net.dv8tion.jda.api.components.label.Label;
+import net.dv8tion.jda.api.components.textinput.TextInput;
+import net.dv8tion.jda.api.components.textinput.TextInputStyle;
+import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
+import net.dv8tion.jda.api.events.interaction.command.MessageContextInteractionEvent;
+import net.dv8tion.jda.api.interactions.callbacks.IReplyCallback;
+import net.dv8tion.jda.api.modals.Modal;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.entities.*;
@@ -16,6 +23,7 @@ import net.dv8tion.jda.api.interactions.commands.build.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.Pattern;
 
 final class Bot extends ListenerAdapter {
     private final Permissions permissions;
@@ -142,8 +150,9 @@ final class Bot extends ListenerAdapter {
         return ids;
     }
 
-    static List<SlashCommandData> commands() {
-        var list = List.of(
+    static List<CommandData> commands() {
+        List<CommandData> list = List.of(
+                Commands.message("Play to VC"),
                 Commands.slash("play", "Play a file, link or YouTube search")
                         .addOption(OptionType.STRING, "query", "YouTube/TikTok/Spotify link or search words")
                         .addOption(OptionType.ATTACHMENT, "file", "mp3, mp4, wav or webm"),
@@ -277,6 +286,12 @@ final class Bot extends ListenerAdapter {
             event.reply("Give either a query or a file.").setEphemeral(true).queue();
             return;
         }
+        enqueue(event, query == null ? null : query.getAsString(), file == null ? null : file.getAsAttachment());
+    }
+
+    /** Shared by /play, "Play to VC" and the knock-knock pop-up. */
+    private void enqueue(IReplyCallback event, String text, Message.Attachment attachment) {
+        Guild guild = event.getGuild();
         var voice = event.getMember().getVoiceState();
         AudioChannel channel = voice == null ? null : voice.getChannel();
         if (channel == null) {
@@ -290,8 +305,6 @@ final class Bot extends ListenerAdapter {
         }
         event.deferReply().queue();
         textChannels.put(guild.getIdLong(), event.getChannelIdLong());
-        Message.Attachment attachment = file == null ? null : file.getAsAttachment();
-        String text = query == null ? null : query.getAsString();
         long user = event.getUser().getIdLong();
 
         Media.LOOKUPS.execute(() -> {
@@ -308,7 +321,8 @@ final class Bot extends ListenerAdapter {
                     event.getHook().sendMessage("The queue is full (20).").queue();
                 } else {
                     event.getHook().sendMessage((place == 0 ? "Playing **" : "Queued #" + place + " **")
-                            + track.title + "** (" + Track.time(track.duration) + ")").queue();
+                            + track.title + "** (" + Track.time(track.duration) + ")"
+                            + (track.url.isEmpty() ? "" : "\n" + track.url)).queue();
                 }
             } catch (Exception e) {
                 if (track != null) track.discard();
@@ -387,6 +401,18 @@ final class Bot extends ListenerAdapter {
     public void onButtonInteraction(ButtonInteractionEvent event) {
         String id = event.getComponentId();
         if (event.getGuild() == null) return;
+        if (id.equals("k:play")) {
+            var voice = event.getMember().getVoiceState();
+            if (voice == null || voice.getChannel() == null) {
+                event.reply("Join a voice channel first.").setEphemeral(true).queue();
+                return;
+            }
+            var input = TextInput.create("query", TextInputStyle.SHORT)
+                    .setPlaceholder("YouTube, TikTok or Spotify link, or a song name").build();
+            event.replyModal(Modal.create("k:modal", "Play some music")
+                    .addComponents(Label.of("Link or search", input)).build()).queue();
+            return;
+        }
         if (id.startsWith("v:")) {
             vote(event, Integer.parseInt(id.substring(2)));
             return;
@@ -441,9 +467,96 @@ final class Bot extends ListenerAdapter {
         }
     }
 
+    private static final Pattern URL = Pattern.compile("https?://[^\\s<>|)\\]]+");
+    private static final long KNOCK_COOLDOWN = TimeUnit.MINUTES.toNanos(30);
+    private final Map<Long, Knock> pending = new ConcurrentHashMap<>();
+    private final Map<Long, Long> lastKnock = new ConcurrentHashMap<>();
+
+    private record Knock(long userId, ScheduledFuture<?> timer) { }
+
+    @Override
+    public void onMessageContextInteraction(MessageContextInteractionEvent event) {
+        if (!event.getName().equals("Play to VC") || event.getGuild() == null) return;
+        Message target = event.getTarget();
+        String link = null;
+        var found = URL.matcher(target.getContentRaw());
+        while (found.find()) {
+            String candidate = found.group();
+            if (link == null) link = candidate;
+            if (candidate.matches("(?i).*(youtube\\.com|youtu\\.be|tiktok\\.com|spotify\\.com)/.*")) {
+                link = candidate;
+                break;
+            }
+        }
+        if (link != null) {
+            enqueue(event, link, null);
+            return;
+        }
+        for (Message.Attachment a : target.getAttachments()) {
+            String ext = a.getFileExtension() == null ? "" : a.getFileExtension().toLowerCase(Locale.ROOT);
+            if (Set.of("mp3", "mp4", "wav", "webm").contains(ext)) {
+                enqueue(event, null, a);
+                return;
+            }
+        }
+        event.reply("That message has no link or audio file.").setEphemeral(true).queue();
+    }
+
+    @Override
+    public void onModalInteraction(ModalInteractionEvent event) {
+        if (event.getModalId().equals("k:modal") && event.getGuild() != null) {
+            enqueue(event, event.getValue("query").getAsString().trim(), null);
+        }
+    }
+
+    /** 30 seconds after the first person joins a channel, offer to play music there. */
+    private void scheduleKnock(GuildVoiceUpdateEvent event) {
+        if (!Boolean.parseBoolean(Config.get("KNOCK", "true"))) return;
+        Guild guild = event.getGuild();
+        Member member = event.getMember();
+        long guildId = guild.getIdLong();
+
+        Knock old = pending.get(guildId);
+        if (old != null && old.userId() == member.getIdLong()) { // they left or moved
+            old.timer().cancel(false);
+            pending.remove(guildId);
+        }
+        var joined = event.getChannelJoined();
+        if (joined == null || member.getUser().isBot() || pending.containsKey(guildId)
+                || guild.getAudioManager().getConnectedChannel() != null
+                || joined.getMembers().stream().filter(m -> !m.getUser().isBot()).count() != 1) {
+            return;
+        }
+        Long last = lastKnock.get(guildId);
+        if (last != null && System.nanoTime() - last < KNOCK_COOLDOWN) return;
+
+        long channelId = joined.getIdLong();
+        pending.put(guildId, new Knock(member.getIdLong(), ticker.schedule(() -> {
+            pending.remove(guildId);
+            try {
+                var voice = member.getVoiceState();
+                if (voice == null || voice.getChannel() == null || voice.getChannel().getIdLong() != channelId
+                        || guild.getAudioManager().getConnectedChannel() != null) {
+                    return;
+                }
+                var chat = guild.getChannelById(
+                        net.dv8tion.jda.api.entities.channel.middleman.GuildMessageChannel.class, channelId);
+                if (chat == null) return;
+                chat.sendMessage("Knock knock, " + member.getAsMention()
+                                + "\nCan i join in your vc? I got some music blaster up here if you want")
+                        .addComponents(ActionRow.of(Button.primary("k:play", "▶ Play")))
+                        .queue(m -> lastKnock.put(guildId, System.nanoTime()),
+                                error -> System.err.println("Knock: " + error.getMessage()));
+            } catch (Exception e) {
+                System.err.println("Knock: " + e.getMessage());
+            }
+        }, 30, TimeUnit.SECONDS)));
+    }
+
     /** Cleans up if the bot is disconnected by someone else. */
     @Override
     public void onGuildVoiceUpdate(GuildVoiceUpdateEvent event) {
+        scheduleKnock(event);
         if (event.getMember().equals(event.getGuild().getSelfMember()) && event.getChannelJoined() == null) {
             Player p = players.get(event.getGuild().getIdLong());
             if (p != null) p.stop();

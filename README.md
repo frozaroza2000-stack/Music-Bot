@@ -12,7 +12,7 @@ A voice-channel music bot built with **Java** (Discord, queue, playback) and **P
 
 ## 🚀 Quick start (Windows)
 1. Install Python 3.10+ (with Tcl/Tk).
-2. Run `python manage.py`.
+2. Run `python manage.py` and accept the administrator prompt.
 3. Press **Setup** (run as administrator if the Visual C++ runtime is missing), **Set token**, then **Start**.
 
 The window shows the log live and has Update, auto-start and desktop shortcut buttons.
@@ -38,6 +38,7 @@ Plain Termux is not supported.
 | `/queuelist` | Current and upcoming audio | everyone |
 | `/skiploop` | Vote to skip looped audio (at least half of listeners) | everyone |
 | `/ping` | Latency | everyone |
+| Apps > Play to VC | Play the link or audio file in a message | everyone in a voice channel |
 | `/botstats` | Bot, system and hardware image | everyone, user install |
 | `/quote`, Apps > Quote | Quote image | everyone, user install |
 | `/translate`, Apps > Translate | Translate text (sent to Google) | everyone, user install |
@@ -49,7 +50,7 @@ Plain Termux is not supported.
 | `/whitelist` | Add, remove or list trusted users | owner |
 
 ## 🔄 Update and auto-start
-**Update** pulls from Git, updates packages and tools, and rebuilds. **Auto-start on** runs `autorun.py` in the background, which checks Git every 5 minutes. Its output appears in the window as `[auto]` lines.
+**Update** pulls from Git, updates packages and tools, and rebuilds. **Auto-start on** runs `autorun.py` in the background, which checks Git every 5 minutes, force-kills every copy of the bot before updating, and runs with administrator rights. Its output appears in the window as `[auto]` lines.
 
 ## 👤 User install
 In the Developer Portal open Installation, tick **User Install**, and give it the `applications.commands` scope.
@@ -58,6 +59,8 @@ Music commands still need the bot invited to the server.
 `/quote` with a message link needs the Message Content intent (Portal > Bot), then `MESSAGE_CONTENT=true` in `.env`.
 
 ## 📝 Notes
+- 30 seconds after someone joins an empty voice channel, the bot offers to play music (at most once per 30 minutes per server). Turn it off with `KNOCK=false` in `.env`.
+- **Stop** kills every copy of the bot, including auto-start. Press **Auto-start on** to resume it.
 - The voice channel status shows the current song. Give the bot **Set Voice Channel Status**.
 - The bot restarts itself every 2 days (waiting up to 6 extra hours for music to end). Uptime keeps counting. It needs `manage.py` or auto-start to bring it back.
 - Limits: 3 hours per item. The file size limit follows free disk space: a fifth of what is left after keeping 2 GB spare, up to 1 GB.

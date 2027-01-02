@@ -24,6 +24,8 @@ public final class Main {
         var intents = EnumSet.of(GatewayIntent.GUILD_VOICE_STATES, GatewayIntent.GUILD_EXPRESSIONS);
         // Optional privileged intent, only for /quote with a message link.
         if (Boolean.parseBoolean(Config.get("MESSAGE_CONTENT", "false"))) intents.add(GatewayIntent.MESSAGE_CONTENT);
+        net.dv8tion.jda.api.utils.messages.MessageRequest.setDefaultMentions(
+                EnumSet.of(net.dv8tion.jda.api.entities.Message.MentionType.USER));
         JDA jda = JDABuilder.createLight(token, intents)
                 .enableCache(CacheFlag.VOICE_STATE, CacheFlag.EMOJI, CacheFlag.STICKER)
                 .setMemberCachePolicy(MemberCachePolicy.VOICE)
